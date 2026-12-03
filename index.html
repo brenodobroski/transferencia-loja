@@ -20,22 +20,22 @@
 
         #sidebar { transition: width 0.3s ease, transform 0.3s ease; }
         #main-content { transition: margin-left 0.3s ease; }
-        .nav-text, .profile-info, .logo-text { transition: opacity 0.2s ease; }
+        .nav-text, .profile-info, .logo-text, .nav-badge { transition: opacity 0.2s ease; }
 
         .sidebar-collapsed .nav-text,
         .sidebar-collapsed .profile-info,
-        .sidebar-collapsed .logo-text { display: none; }
+        .sidebar-collapsed .logo-text,
+        .sidebar-collapsed .nav-badge { display: none; }
         .sidebar-collapsed { width: 80px !important; }
         .sidebar-collapsed-margin { margin-left: 80px !important; }
 
         .custom-dropdown .seta { transition: transform 0.15s ease; }
         .custom-dropdown .seta.girada { transform: rotate(180deg); }
     </style>
-<base target="_blank">
 </head>
 <body class="bg-slate-50 text-slate-900 overflow-x-hidden">
 
-    <!-- ==================== TELA DE LOGIN ==================== -->
+    <!-- ==================== TELA DE LOGIN / CADASTRO ==================== -->
     <div id="tela-login" class="w-full h-screen flex fixed inset-0 z-50 bg-white">
 
         <!-- Painel esquerdo -->
@@ -48,90 +48,93 @@
                         Transferências<br><span class="text-blue-300">Clima Rio</span>
                     </h2>
                 </div>
-                <div class="inline-flex items-center gap-2 px-3 py-1.5 rounded w-fit" style="background: rgba(10,22,40,0.55); backdrop-filter: blur(6px); border: 0.5px solid rgba(255,255,255,0.12);">
+                <div class="inline-flex items-center gap-2 px-3 py-1.5 rounded-md w-fit" style="background: rgba(10,22,40,0.55); backdrop-filter: blur(6px); border: 0.5px solid rgba(255,255,255,0.12);">
                     <div style="width: 6px; height: 6px; background: #22c55e; border-radius: 50%; flex-shrink: 0;"></div>
-                    <span class="text-xs text-slate-300 font-medium">Acesso das Lojas</span>
+                    <span class="text-xs text-slate-300 font-medium">Portal das Lojas · Gestor & Supervisor</span>
                 </div>
             </div>
         </div>
 
         <!-- Painel direito -->
-        <div class="flex flex-col justify-between bg-white w-full md:w-[420px] md:flex-shrink-0 p-8 md:p-10">
+        <div class="flex flex-col justify-between bg-white w-full md:w-[430px] md:flex-shrink-0 p-8 md:p-10 overflow-y-auto custom-scrollbar">
             <div class="flex flex-col justify-center flex-1">
-                <div class="mb-8">
+                <div class="mb-6">
                     <img src="./LOGO_CLIMARIO_OFICIAL.png" alt="Climario" class="h-8 object-contain mb-6">
-                    <h3 class="text-lg font-bold text-slate-900 mb-1">Acesso da Loja</h3>
-                    <p class="text-xs text-slate-400 mb-7">Entre com seu e-mail e senha</p>
+                    <h3 class="text-lg font-bold text-slate-900 mb-1">Portal da Loja</h3>
+                    <p class="text-xs text-slate-400">Acesso exclusivo para Gestores e Supervisores</p>
                 </div>
 
+                <!-- Abas Entrar / Solicitar acesso -->
+                <div class="grid grid-cols-2 gap-1 bg-slate-100 p-1 rounded-md mb-6">
+                    <button type="button" onclick="alternarAbaAuth('login')" id="tab-auth-login"
+                            class="py-1.5 text-xs font-bold rounded bg-white text-slate-900 shadow-sm transition-all">
+                        Entrar
+                    </button>
+                    <button type="button" onclick="alternarAbaAuth('cadastro')" id="tab-auth-cadastro"
+                            class="py-1.5 text-xs font-bold rounded text-slate-500 hover:text-slate-900 transition-all">
+                        Solicitar acesso
+                    </button>
+                </div>
+
+                <!-- Form Login -->
                 <form id="login-form" class="space-y-4">
                     <div>
                         <label class="block text-[11px] font-semibold text-slate-500 uppercase tracking-wide mb-1.5">E-mail</label>
                         <input type="email" id="login-email" required placeholder="voce@climario.com.br"
-                               class="w-full px-3 py-2.5 rounded border text-sm outline-none transition-all bg-slate-50 text-slate-900 border-slate-200 focus:ring-2 focus:ring-blue-700/20 focus:border-blue-700">
+                               class="w-full px-3 py-2.5 rounded-md border text-sm outline-none transition-all bg-slate-50 text-slate-900 border-slate-200 focus:ring-2 focus:ring-blue-700/20 focus:border-blue-700">
                     </div>
                     <div>
                         <label class="block text-[11px] font-semibold text-slate-500 uppercase tracking-wide mb-1.5">Senha</label>
                         <input type="password" id="login-senha" required placeholder="••••••••"
-                               class="w-full px-3 py-2.5 rounded border text-sm outline-none transition-all bg-slate-50 text-slate-900 border-slate-200 focus:ring-2 focus:ring-blue-700/20 focus:border-blue-700">
+                               class="w-full px-3 py-2.5 rounded-md border text-sm outline-none transition-all bg-slate-50 text-slate-900 border-slate-200 focus:ring-2 focus:ring-blue-700/20 focus:border-blue-700">
                     </div>
                     <p id="login-erro" class="text-xs text-red-600 font-medium hidden"></p>
-                    <button type="submit" id="login-botao" class="w-full bg-blue-700 hover:bg-blue-800 active:scale-[0.98] text-white font-semibold py-2.5 rounded transition-all text-xs uppercase tracking-widest mt-1">
+                    <button type="submit" id="login-botao" class="w-full bg-blue-700 hover:bg-blue-800 active:scale-[0.98] text-white font-semibold py-2.5 rounded-md transition-all text-xs uppercase tracking-widest mt-1">
                         Entrar
                     </button>
-                    <button type="button" onclick="abrirModalCadastro()" class="w-full border border-slate-300 hover:bg-slate-50 text-slate-600 font-semibold py-2.5 rounded transition-all text-xs uppercase tracking-widest">
-                        <i class="fas fa-user-plus mr-2"></i> Cadastre-se
+                </form>
+
+                <!-- Form Cadastro -->
+                <form id="cadastro-form" class="hidden space-y-3.5">
+                    <div>
+                        <label class="block text-[11px] font-semibold text-slate-500 uppercase tracking-wide mb-1">Nome completo</label>
+                        <input type="text" id="cad-nome" required placeholder="Ex.: Carlos Silva"
+                               class="w-full px-3 py-2 rounded-md border text-sm outline-none bg-slate-50 border-slate-200 focus:border-blue-700">
+                    </div>
+                    <div>
+                        <label class="block text-[11px] font-semibold text-slate-500 uppercase tracking-wide mb-1">E-mail corporativo</label>
+                        <input type="email" id="cad-email" required placeholder="voce@climario.com.br"
+                               class="w-full px-3 py-2 rounded-md border text-sm outline-none bg-slate-50 border-slate-200 focus:border-blue-700">
+                    </div>
+                    <div>
+                        <label class="block text-[11px] font-semibold text-slate-500 uppercase tracking-wide mb-1">Filial principal</label>
+                        <div class="relative custom-dropdown w-full" id="dropdown-cad-filial">
+                            <button type="button" onclick="toggleDropdown('cad-filial')"
+                                    class="w-full bg-slate-50 border border-slate-200 rounded-md py-2 px-3 text-sm font-medium text-slate-700 flex justify-between items-center hover:border-blue-400 transition-all outline-none">
+                                <span id="texto-cad-filial" class="truncate pr-2 text-left">— Selecione sua filial —</span>
+                                <svg class="seta w-4 h-4 text-slate-500 flex-shrink-0 ml-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path>
+                                </svg>
+                            </button>
+                            <div id="lista-cad-filial" class="hidden absolute z-50 w-full mt-1 bg-white border border-slate-200 rounded-md shadow-lg max-h-52 overflow-y-auto custom-scrollbar">
+                                <ul id="opcoes-cad-filial" class="py-1 text-xs text-slate-700 font-semibold"></ul>
+                            </div>
+                            <input type="hidden" id="input-cad-filial" value="">
+                        </div>
+                    </div>
+                    <div>
+                        <label class="block text-[11px] font-semibold text-slate-500 uppercase tracking-wide mb-1">Senha (mín. 6 caracteres)</label>
+                        <input type="password" id="cad-senha" required minlength="6" placeholder="••••••••"
+                               class="w-full px-3 py-2 rounded-md border text-sm outline-none bg-slate-50 border-slate-200 focus:border-blue-700">
+                    </div>
+                    <p id="cad-msg" class="text-xs font-medium hidden"></p>
+                    <button type="submit" id="cad-botao" class="w-full bg-blue-700 hover:bg-blue-800 text-white font-semibold py-2.5 rounded-md transition-all text-xs uppercase tracking-widest">
+                        Solicitar cadastro
                     </button>
+                    <p class="text-[11px] text-slate-400 leading-relaxed">Após solicitar, a equipe de transferências liberará seu acesso como <strong>Gestor</strong> ou <strong>Supervisor</strong>.</p>
                 </form>
             </div>
-            <p class="text-[10.5px] text-slate-500 text-right pt-4 border-t border-slate-100">Painel da Loja · Transferências Clima Rio</p>
-        </div>
-    </div>
-
-    <!-- ==================== MODAL: CADASTRO ==================== -->
-    <div id="modal-cadastro" class="fixed inset-0 bg-slate-900 bg-opacity-50 z-50 hidden flex justify-center items-center backdrop-blur-sm px-4">
-        <div class="bg-white rounded-sm shadow-xl w-full max-w-md p-6 relative max-h-[90vh] overflow-y-auto custom-scrollbar">
-            <button onclick="fecharModalCadastro()" class="absolute top-4 right-4 text-slate-400 hover:text-slate-700 transition-colors text-2xl font-medium leading-none outline-none">&times;</button>
-            <h2 class="text-lg font-bold text-slate-800 mb-1">Cadastro de usuário</h2>
-            <p class="text-xs text-slate-500 mb-4">Preencha os dados. Seu acesso será liberado após aprovação do administrador.</p>
-
-            <form id="form-cadastro" class="space-y-3">
-                <div>
-                    <label class="block text-xs font-medium text-slate-700 mb-1">Nome completo <span class="text-red-500">*</span></label>
-                    <input type="text" id="cad-nome" required placeholder="Ex.: Maria Silva"
-                           class="w-full border border-slate-300 rounded-sm p-2.5 text-sm outline-none focus:border-blue-500">
-                </div>
-                <div>
-                    <label class="block text-xs font-medium text-slate-700 mb-1">E-mail <span class="text-red-500">*</span></label>
-                    <input type="email" id="cad-email" required placeholder="voce@climario.com.br"
-                           class="w-full border border-slate-300 rounded-sm p-2.5 text-sm outline-none focus:border-blue-500">
-                </div>
-                <div>
-                    <label class="block text-xs font-medium text-slate-700 mb-1">Filial <span class="text-red-500">*</span></label>
-                    <div class="relative w-full custom-dropdown" id="dropdown-cad-filial">
-                        <button type="button" onclick="toggleDropdown('cad-filial')"
-                                class="w-full bg-white border border-slate-300 rounded-sm py-2.5 px-3 text-sm font-medium text-slate-700 flex justify-between items-center hover:border-blue-400 transition-all outline-none">
-                            <span id="texto-cad-filial" class="truncate pr-2 text-left">— Selecione sua filial —</span>
-                            <svg class="seta w-4 h-4 text-slate-500 flex-shrink-0 ml-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path>
-                            </svg>
-                        </button>
-                        <div id="lista-cad-filial" class="hidden absolute z-50 w-full mt-1 bg-white border border-slate-200 rounded-sm shadow-lg max-h-60 overflow-y-auto custom-scrollbar">
-                            <ul id="opcoes-cad-filial" class="py-1 text-sm text-slate-700 font-bold"></ul>
-                        </div>
-                        <input type="hidden" id="input-cad-filial" value="">
-                    </div>
-                </div>
-                <div>
-                    <label class="block text-xs font-medium text-slate-700 mb-1">Senha <span class="text-red-500">*</span></label>
-                    <input type="password" id="cad-senha" required minlength="6" placeholder="Mínimo 6 caracteres"
-                           class="w-full border border-slate-300 rounded-sm p-2.5 text-sm outline-none focus:border-blue-500">
-                </div>
-                <p id="msg-cadastro" class="text-xs font-medium hidden"></p>
-                <button type="submit" id="btn-cadastrar" class="w-full bg-blue-700 hover:bg-blue-800 text-white font-medium py-3 rounded-sm uppercase text-sm transition-colors">
-                    Enviar cadastro para aprovação
-                </button>
-            </form>
+            <p class="text-[10.5px] text-slate-500 text-right pt-4 border-t border-slate-100 mt-4">Portal da Loja · Transferências Clima Rio</p>
         </div>
     </div>
 
@@ -141,8 +144,8 @@
         <!-- Topbar mobile -->
         <div class="md:hidden flex items-center justify-between bg-slate-950 text-white p-4 sticky top-0 z-40 shadow-md">
             <div class="flex items-center">
-                <img src="./logo-site.jpg" alt="Climario" class="w-8 rounded-lg mr-3">
-                <span class="font-bold text-lg tracking-tight">Transferências <span class="text-slate-500 text-sm" id="topbar-loja"></span></span>
+                <img src="./logo-site.jpg" alt="Climario" class="w-8 rounded-md mr-3">
+                <span class="font-bold text-lg tracking-tight">Transferências <span class="text-slate-400 text-sm">Loja</span></span>
             </div>
             <button onclick="toggleMobileMenu()" class="text-slate-300 hover:text-white focus:outline-none">
                 <i class="fas fa-bars text-2xl"></i>
@@ -168,26 +171,36 @@
                 </div>
 
                 <nav class="flex-1 py-3 space-y-0.5 overflow-y-auto custom-scrollbar overflow-x-hidden">
-                    <button onclick="mudarAba('inicio')" id="btn-aba-inicio" class="w-full flex items-center gap-3 pl-4 pr-3 py-2.5 text-sm font-medium border-l-2 rounded-r-sm transition-colors border-blue-400 bg-slate-800 text-slate-200">
+                    <button onclick="mudarAba('inicio')" id="btn-aba-inicio" class="w-full flex items-center gap-3 pl-4 pr-3 py-2.5 text-sm font-medium border-l-2 rounded-r-md transition-colors border-blue-400 bg-slate-800 text-slate-200">
                         <i class="fas fa-home flex-shrink-0 w-4 text-center"></i>
                         <span class="nav-text whitespace-nowrap">Início</span>
                     </button>
-                    <button onclick="mudarAba('sugestoes')" id="btn-aba-sugestoes" class="w-full flex items-center gap-3 pl-4 pr-3 py-2.5 text-sm font-medium text-slate-400 hover:bg-slate-800 hover:text-slate-200 border-l-2 border-transparent rounded-r-sm transition-colors">
-                        <i class="fas fa-exchange-alt flex-shrink-0 w-4 text-center"></i>
-                        <span class="nav-text whitespace-nowrap">Sugestões</span>
+                    <button onclick="mudarAba('vendas')" id="btn-aba-vendas" class="w-full flex items-center justify-between gap-2 pl-4 pr-3 py-2.5 text-sm font-medium text-slate-400 hover:bg-slate-800 hover:text-slate-200 border-l-2 border-transparent rounded-r-md transition-colors">
+                        <span class="flex items-center gap-3 min-w-0">
+                            <i class="fas fa-box-open flex-shrink-0 w-4 text-center"></i>
+                            <span class="nav-text whitespace-nowrap">Pedidos Avulsos</span>
+                        </span>
+                        <span id="badge-menu-ajustes" class="nav-badge hidden text-[10px] font-extrabold bg-amber-500 text-slate-950 px-1.5 py-0.5 rounded" title="Pedidos aguardando ajuste da loja">0</span>
                     </button>
-                    <button onclick="mudarAba('vendas')" id="btn-aba-vendas" class="w-full flex items-center gap-3 pl-4 pr-3 py-2.5 text-sm font-medium text-slate-400 hover:bg-slate-800 hover:text-slate-200 border-l-2 border-transparent rounded-r-sm transition-colors">
-                        <i class="fas fa-box-open flex-shrink-0 w-4 text-center"></i>
-                        <span class="nav-text whitespace-nowrap">Pedidos Avulsos</span>
+                    <button onclick="mudarAba('calendario')" id="btn-aba-calendario" class="w-full flex items-center gap-3 pl-4 pr-3 py-2.5 text-sm font-medium text-slate-400 hover:bg-slate-800 hover:text-slate-200 border-l-2 border-transparent rounded-r-md transition-colors">
+                        <i class="fas fa-calendar-day flex-shrink-0 w-4 text-center"></i>
+                        <span class="nav-text whitespace-nowrap">Calendário</span>
+                    </button>
+                    <button onclick="mudarAba('sugestoes')" id="btn-aba-sugestoes" class="w-full flex items-center justify-between gap-2 pl-4 pr-3 py-2.5 text-sm font-medium text-slate-400 hover:bg-slate-800 hover:text-slate-200 border-l-2 border-transparent rounded-r-md transition-colors">
+                        <span class="flex items-center gap-3 min-w-0">
+                            <i class="fas fa-exchange-alt flex-shrink-0 w-4 text-center"></i>
+                            <span class="nav-text whitespace-nowrap">Sugestões</span>
+                        </span>
+                        <span class="nav-badge text-[9px] font-bold uppercase tracking-wider bg-slate-800 text-slate-400 border border-slate-700 px-1.5 py-0.5 rounded">Breve</span>
                     </button>
                 </nav>
 
                 <div class="p-3 border-t border-slate-800 bg-slate-950 overflow-hidden">
                     <div class="flex items-center gap-3 mb-4 px-1">
-                        <div class="w-10 h-10 rounded bg-slate-800 flex items-center justify-center font-bold text-sm text-white flex-shrink-0 shadow-inner" id="perfil-iniciais">--</div>
+                        <div class="w-10 h-10 rounded-md bg-slate-800 flex items-center justify-center font-bold text-sm text-white flex-shrink-0 shadow-inner" id="perfil-iniciais">LJ</div>
                         <div class="profile-info overflow-hidden min-w-0">
-                            <p class="text-sm font-bold text-white truncate" id="perfil-nome">Carregando...</p>
-                            <p class="text-[10px] text-slate-500 truncate" id="perfil-email">usuário da loja</p>
+                            <p class="text-sm font-bold text-white truncate" id="perfil-nome">Usuário</p>
+                            <p class="text-[10px] text-slate-400 truncate" id="perfil-cargo">Gestor</p>
                         </div>
                     </div>
                     <button onclick="sairDoSistema()" class="w-full flex items-center gap-4 px-3 py-2 rounded-md text-xs font-medium text-red-400 hover:bg-red-950/20 transition-colors group">
@@ -205,34 +218,119 @@
                     <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center border-b border-slate-200 pb-4 gap-4">
                         <div>
                             <h2 id="titulo-pagina" class="text-xl sm:text-2xl font-bold text-slate-900">Início</h2>
-                            <p id="subtitulo-pagina" class="text-slate-500 text-xs font-medium mt-1">Visão geral das suas transferências.</p>
+                            <p id="subtitulo-pagina" class="text-slate-500 text-xs font-medium mt-1">Acompanhe seus pedidos avulsos e solicitações de transferência.</p>
                         </div>
-                        <button onclick="atualizarTudo(true)" class="w-full sm:w-auto bg-white text-slate-700 border border-slate-300 hover:bg-slate-50 px-4 py-2 rounded-sm text-sm font-medium transition-all flex items-center justify-center">
-                            <i class="fas fa-sync-alt mr-2"></i> Atualizar
-                        </button>
+                        <div class="flex items-center gap-2 w-full sm:w-auto">
+                            <button onclick="abrirModalNovoPedido()" class="flex-1 sm:flex-initial bg-blue-700 hover:bg-blue-800 text-white px-4 py-2 rounded-md text-xs font-bold uppercase tracking-wide transition-colors flex items-center justify-center">
+                                <i class="fas fa-plus mr-2"></i> Novo pedido avulso
+                            </button>
+                            <button onclick="atualizarTudo(true)" class="bg-white text-slate-700 border border-slate-300 hover:bg-slate-50 px-3.5 py-2 rounded-md text-sm font-medium transition-all flex items-center justify-center" title="Atualizar dados">
+                                <i class="fas fa-sync-alt"></i>
+                            </button>
+                        </div>
                     </div>
 
                     <!-- ===== ABA: INÍCIO ===== -->
                     <section id="secao-inicio" class="space-y-6">
+                        <!-- Banner informativo sobre dia de atendimento da filial -->
+                        <div id="banner-dia-filial"></div>
+
+                        <!-- KPIs na mesma ordem do Admin -->
                         <div id="cards-resumo" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4"></div>
 
-                        <div class="bg-white border border-slate-200 rounded-sm p-5">
-                            <h3 class="text-base font-bold text-slate-800 border-b border-slate-100 pb-3 mb-4 flex items-center gap-2">
-                                <i class="fas fa-calendar-week text-blue-700"></i> Minha agenda de sugestões
-                            </h3>
-                            <div id="minha-agenda"></div>
+                        <!-- Fila de atenção necessária (Ajustes solicitados + Em análise) -->
+                        <div class="bg-white border border-slate-200 rounded-md overflow-hidden">
+                            <div class="flex items-center justify-between gap-2 px-5 py-4 border-b border-slate-100 flex-wrap">
+                                <h3 class="text-sm font-bold text-slate-800 flex items-center gap-2">
+                                    <i class="fas fa-bell text-amber-500"></i> Atenção necessária &amp; Em andamento
+                                </h3>
+                                <button onclick="mudarAba('vendas')" class="text-xs font-semibold text-blue-700 hover:underline">
+                                    Ver todos os pedidos →
+                                </button>
+                            </div>
+                            <div id="fila-atencao"></div>
                         </div>
 
-                        <div class="bg-white border border-slate-200 rounded-sm p-5">
-                            <h3 class="text-base font-bold text-slate-800 border-b border-slate-100 pb-3 mb-4">Atividade recente</h3>
+                        <!-- Atividade recente -->
+                        <div class="bg-white border border-slate-200 rounded-md p-5">
+                            <h3 class="text-sm font-bold text-slate-800 border-b border-slate-100 pb-3 mb-2">Atividade recente</h3>
                             <div id="atividade-recente"></div>
                         </div>
                     </section>
 
-                    <!-- ===== ABA: SUGESTÕES ===== -->
-                    <section id="secao-sugestoes" class="hidden space-y-6">
+                    <!-- ===== ABA: PEDIDOS AVULSOS ===== -->
+                    <section id="secao-vendas" class="hidden space-y-4">
+                        <div class="bg-white border border-slate-200 rounded-md overflow-hidden">
+                            <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-3 px-5 py-4 border-b border-slate-200 bg-slate-50/50">
+                                <div class="flex items-center gap-2">
+                                    <h3 class="text-sm font-bold text-slate-800">Pedidos avulsos</h3>
+                                    <span id="contador-vendas" class="text-[11px] font-semibold text-slate-500 bg-slate-200/70 px-2 py-0.5 rounded-full">0</span>
+                                </div>
+                                <div class="flex flex-col sm:flex-row gap-2 w-full lg:w-auto">
+                                    <div class="relative w-full sm:w-56">
+                                        <i class="fas fa-search text-slate-400 text-xs absolute left-3 top-1/2 -translate-y-1/2"></i>
+                                        <input type="text" id="busca-vendas" oninput="filtrarBuscaVendas(this.value)"
+                                               placeholder="SKU, PV, pedido ou nome..."
+                                               class="w-full bg-white border border-slate-300 rounded-md py-2 pl-8 pr-3 text-xs font-medium text-slate-700 outline-none focus:border-blue-500">
+                                    </div>
+                                    <!-- Filtro de filial (exibido apenas para Supervisor) -->
+                                    <div class="relative custom-dropdown w-full sm:w-48 hidden" id="dropdown-filtro-filial-loja">
+                                        <button type="button" onclick="toggleDropdown('filtro-filial-loja')"
+                                                class="w-full bg-white border border-slate-300 rounded-md py-2 px-3 text-xs font-semibold text-slate-700 flex justify-between items-center hover:border-blue-400 transition-all outline-none">
+                                            <span id="texto-filtro-filial-loja" class="truncate pr-2 text-left">Todas as filiais</span>
+                                            <svg class="seta w-3.5 h-3.5 text-slate-500 flex-shrink-0 ml-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path>
+                                            </svg>
+                                        </button>
+                                        <div id="lista-filtro-filial-loja" class="hidden absolute z-50 w-full mt-1 bg-white border border-slate-200 rounded-md shadow-lg max-h-60 overflow-y-auto custom-scrollbar">
+                                            <ul id="opcoes-filtro-filial-loja" class="py-1 text-xs text-slate-700 font-semibold"></ul>
+                                        </div>
+                                        <input type="hidden" id="input-filtro-filial-loja" value="">
+                                    </div>
+                                    <div class="relative custom-dropdown w-full sm:w-48" id="dropdown-filtro-status-venda">
+                                        <button type="button" onclick="toggleDropdown('filtro-status-venda')"
+                                                class="w-full bg-white border border-slate-300 rounded-md py-2 px-3 text-xs font-semibold text-slate-700 flex justify-between items-center hover:border-blue-400 transition-all outline-none">
+                                            <span id="texto-filtro-status-venda" class="truncate pr-2 text-left">Todas as situações</span>
+                                            <svg class="seta w-3.5 h-3.5 text-slate-500 flex-shrink-0 ml-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path>
+                                            </svg>
+                                        </button>
+                                        <div id="lista-filtro-status-venda" class="hidden absolute z-50 w-full mt-1 bg-white border border-slate-200 rounded-md shadow-lg max-h-60 overflow-y-auto custom-scrollbar">
+                                            <ul id="opcoes-filtro-status-venda" class="py-1 text-xs text-slate-700 font-semibold"></ul>
+                                        </div>
+                                        <input type="hidden" id="input-filtro-status-venda" value="">
+                                    </div>
+                                </div>
+                            </div>
 
-                        <div class="bg-white border border-slate-200 rounded-sm p-5">
+                            <!-- Lista limpa em linhas -->
+                            <div id="lista-vendas" class="divide-y divide-slate-100"></div>
+                        </div>
+                    </section>
+
+                    <!-- ===== ABA: CALENDÁRIO ===== -->
+                    <section id="secao-calendario" class="hidden space-y-6">
+                        <div class="bg-white border border-slate-200 rounded-md p-5">
+                            <div class="flex items-center justify-between mb-4">
+                                <button onclick="mudarMes(-1)" class="w-9 h-9 border border-slate-300 rounded-md text-slate-500 hover:bg-slate-50 hover:text-blue-700 transition-colors">
+                                    <i class="fas fa-chevron-left"></i>
+                                </button>
+                                <h3 id="cal-titulo" class="text-base font-bold text-slate-800"></h3>
+                                <button onclick="mudarMes(1)" class="w-9 h-9 border border-slate-300 rounded-md text-slate-500 hover:bg-slate-50 hover:text-blue-700 transition-colors">
+                                    <i class="fas fa-chevron-right"></i>
+                                </button>
+                            </div>
+                            <div id="cal-grade"></div>
+                            <div class="flex flex-wrap gap-4 mt-4 text-[10px] font-bold uppercase tracking-wide text-slate-400">
+                                <span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded bg-blue-500"></span> Dia de atendimento da filial</span>
+                                <span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded bg-indigo-500"></span> Pedido(s) avulso(s) enviado(s)</span>
+                            </div>
+                        </div>
+                    </section>
+
+                    <!-- ===== ABA: SUGESTÕES (Em breve) ===== -->
+                    <section id="secao-sugestoes" class="hidden space-y-6">
+                        <div class="bg-white border border-slate-200 rounded-md p-5">
                             <div class="py-16 flex flex-col items-center justify-center text-center">
                                 <div class="w-14 h-14 rounded-full bg-blue-50 text-blue-600 flex items-center justify-center mb-4">
                                     <i class="fas fa-clock text-2xl"></i>
@@ -241,59 +339,6 @@
                                 <p class="text-xs text-slate-400 max-w-xs">As sugestões de transferência estarão disponíveis em uma próxima fase do projeto.</p>
                             </div>
                         </div>
-
-                        <!-- Lista (mantida oculta — a aba está "em breve") -->
-                        <div class="bg-white border border-slate-200 rounded-sm p-5 hidden">
-                            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4 pb-3 border-b border-slate-100">
-                                <h3 class="text-base font-bold text-slate-800">Sugestões recebidas</h3>
-                                <div class="relative custom-dropdown w-full sm:w-64" id="dropdown-filtro-status-sug">
-                                    <button type="button" onclick="toggleDropdown('filtro-status-sug')"
-                                            class="w-full bg-white border border-slate-300 rounded-sm py-2 px-3 text-xs font-bold text-slate-700 flex justify-between items-center hover:border-blue-400 transition-all outline-none">
-                                        <span id="texto-filtro-status-sug" class="truncate pr-2 text-left">Todas as situações</span>
-                                        <svg class="seta w-3.5 h-3.5 text-slate-500 flex-shrink-0 ml-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path>
-                                        </svg>
-                                    </button>
-                                    <div id="lista-filtro-status-sug" class="hidden absolute z-50 w-full mt-1 bg-white border border-slate-200 rounded-sm shadow-lg max-h-60 overflow-y-auto custom-scrollbar">
-                                        <ul id="opcoes-filtro-status-sug" class="py-1 text-xs text-slate-700 font-bold"></ul>
-                                    </div>
-                                    <input type="hidden" id="input-filtro-status-sug" value="">
-                                </div>
-                            </div>
-                            <div id="lista-transferencias" class="flex flex-col gap-2"></div>
-                        </div>
-                    </section>
-
-                    <!-- ===== ABA: PEDIDOS AVULSOS ===== -->
-                    <section id="secao-vendas" class="hidden space-y-6">
-
-                        <!-- Dia liberado para pedido avulso -->
-                        <div id="card-dia-avulso" class="hidden bg-white border border-slate-200 rounded-sm p-5"></div>
-
-                        <div class="bg-white border border-slate-200 rounded-sm p-5">
-                            <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-3 mb-4 pb-3 border-b border-slate-100">
-                                <h3 class="text-base font-bold text-slate-800">Meus pedidos avulsos</h3>
-                                <div class="flex flex-col sm:flex-row gap-2 w-full lg:w-auto">
-                                    <div class="relative custom-dropdown w-full sm:w-64" id="dropdown-filtro-status-venda">
-                                        <button type="button" onclick="toggleDropdown('filtro-status-venda')"
-                                                class="w-full bg-white border border-slate-300 rounded-sm py-2 px-3 text-xs font-bold text-slate-700 flex justify-between items-center hover:border-blue-400 transition-all outline-none">
-                                            <span id="texto-filtro-status-venda" class="truncate pr-2 text-left">Todas as situações</span>
-                                            <svg class="seta w-3.5 h-3.5 text-slate-500 flex-shrink-0 ml-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path>
-                                            </svg>
-                                        </button>
-                                        <div id="lista-filtro-status-venda" class="hidden absolute z-50 w-full mt-1 bg-white border border-slate-200 rounded-sm shadow-lg max-h-60 overflow-y-auto custom-scrollbar">
-                                            <ul id="opcoes-filtro-status-venda" class="py-1 text-xs text-slate-700 font-bold"></ul>
-                                        </div>
-                                        <input type="hidden" id="input-filtro-status-venda" value="">
-                                    </div>
-                                    <button id="btn-novo-avulso" onclick="abrirModalPedidoAvulso()" class="bg-blue-700 hover:bg-blue-800 text-white px-4 py-2 rounded-sm text-xs font-bold uppercase tracking-wide transition-colors whitespace-nowrap flex items-center justify-center flex-shrink-0">
-                                        <i class="fas fa-plus mr-1"></i> Novo pedido avulso
-                                    </button>
-                                </div>
-                            </div>
-                            <div id="lista-vendas" class="flex flex-col gap-2"></div>
-                        </div>
                     </section>
 
                 </div>
@@ -301,142 +346,141 @@
         </div>
     </div>
 
-    <!-- ==================== MODAL: ENVIAR PLANILHA RESPONDIDA ==================== -->
-    <div id="modal-resposta" class="fixed inset-0 bg-slate-900 bg-opacity-50 z-[60] hidden flex justify-center items-center backdrop-blur-sm px-4">
-        <div class="bg-white rounded-sm shadow-xl w-full max-w-md p-6 relative">
-            <button onclick="fecharModalResposta()" class="absolute top-4 right-4 text-slate-400 hover:text-slate-700 transition-colors text-2xl font-medium leading-none outline-none">&times;</button>
-            <h2 class="text-lg font-bold text-slate-800 mb-1">Enviar planilha respondida</h2>
-            <p id="modal-resposta-info" class="text-xs text-slate-500 mb-4"></p>
-            <label class="block text-xs font-medium text-slate-700 mb-1">Planilha alterada pela loja <span class="text-red-500">*</span></label>
-            <input type="file" id="resposta-arquivo" accept=".xlsx,.xls,.csv,.ods" required
-                   class="w-full px-3 py-2 rounded border text-sm bg-slate-50 border-slate-200 text-slate-600 file:mr-3 file:py-1 file:px-3 file:rounded-sm file:border-0 file:text-xs file:font-semibold file:bg-blue-700 file:text-white file:cursor-pointer">
-            <label class="block text-xs font-medium text-slate-700 mb-1 mt-3">Observações (opcional)</label>
-            <textarea id="resposta-obs" rows="3" placeholder="Ex.: alterei a quantidade dos itens 3 e 7"
-                      class="w-full px-3 py-2.5 rounded border text-sm outline-none transition-all bg-slate-50 border-slate-200 focus:ring-2 focus:ring-blue-700/20 focus:border-blue-700"></textarea>
-            <p id="msg-modal-resposta" class="text-xs text-red-600 font-medium mt-2 hidden"></p>
-            <button onclick="confirmarResposta()" id="btn-confirmar-resposta" class="w-full bg-blue-700 hover:bg-blue-800 text-white font-medium py-3 rounded-sm uppercase text-sm mt-4 transition-colors">
-                Enviar planilha
-            </button>
-        </div>
-    </div>
-
-    <!-- ==================== MODAL: DETALHES (sugestão / pedido avulso) ==================== -->
-    <div id="modal-detalhe" class="fixed inset-0 bg-slate-900 bg-opacity-50 z-50 hidden flex justify-center items-center backdrop-blur-sm px-4">
-        <div class="bg-white rounded-sm shadow-xl w-full max-w-lg p-6 relative max-h-[90vh] overflow-y-auto custom-scrollbar">
-            <button onclick="fecharModalDetalhe()" class="absolute top-4 right-4 text-slate-400 hover:text-slate-700 transition-colors text-2xl font-medium leading-none outline-none">&times;</button>
-            <div id="modal-detalhe-conteudo"></div>
-        </div>
-    </div>
-
     <!-- ==================== MODAL: NOVO PEDIDO AVULSO ==================== -->
-    <div id="modal-pedido-avulso" class="fixed inset-0 bg-slate-900 bg-opacity-50 z-50 hidden flex justify-center items-center backdrop-blur-sm px-4">
-        <div class="bg-white rounded-sm shadow-xl w-full max-w-lg p-6 relative max-h-[90vh] overflow-y-auto custom-scrollbar">
-            <button onclick="fecharModalPedidoAvulso()" class="absolute top-4 right-4 text-slate-400 hover:text-slate-700 transition-colors text-2xl font-medium leading-none outline-none">&times;</button>
-            <h2 class="text-lg font-bold text-slate-800 mb-1">Novo pedido avulso</h2>
-            <p class="text-xs text-slate-500 mb-3">Anexe as evidências (pode adicionar quantas quiser) e informe as filiais de saída e destino.</p>
+    <div id="modal-pedido-avulso" class="fixed inset-0 bg-slate-900 bg-opacity-50 z-50 hidden flex justify-center items-center backdrop-blur-sm px-4 py-4">
+        <div class="bg-white rounded-md shadow-xl w-full max-w-2xl p-6 relative max-h-[92vh] overflow-y-auto custom-scrollbar">
+            <!-- Cabeçalho full-width com X isolado -->
+            <div class="flex items-start justify-between gap-4 border-b border-slate-200 pb-3.5 mb-4">
+                <div>
+                    <h2 class="text-lg font-extrabold text-slate-900">Novo pedido avulso</h2>
+                    <p class="text-xs text-slate-500 mt-0.5">Preencha os dados da transferência e anexe as evidências.</p>
+                </div>
+                <button type="button" onclick="fecharModalNovoPedido()" title="Fechar (ESC)"
+                        class="z-20 w-8 h-8 flex items-center justify-center rounded-md text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors text-xl font-medium leading-none flex-shrink-0 outline-none">
+                    &times;
+                </button>
+            </div>
 
-            <!-- Aviso: dia de resposta da filial -->
-            <div id="aviso-dia-resposta" class="hidden mb-4"></div>
+            <!-- Aviso dinâmico do dia de resposta da filial -->
+            <div id="aviso-dia-modal" class="mb-4"></div>
 
             <form id="form-venda" class="space-y-4">
-                <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <!-- Seletor de Filial Solicitante (apenas para Supervisor) -->
+                <div id="bloco-filial-solicitante" class="hidden">
+                    <label class="block text-[11px] font-semibold text-slate-500 uppercase tracking-wide mb-1">Filial solicitante <span class="text-red-500">*</span></label>
+                    <div class="relative custom-dropdown w-full" id="dropdown-venda-loja">
+                        <button type="button" onclick="toggleDropdown('venda-loja')"
+                                class="w-full bg-white border border-slate-300 rounded-md py-2 px-3 text-xs font-bold text-slate-700 flex justify-between items-center hover:border-blue-400 transition-all outline-none">
+                            <span id="texto-venda-loja" class="truncate pr-2 text-left">— Selecione a filial —</span>
+                            <svg class="seta w-3.5 h-3.5 text-slate-500 flex-shrink-0 ml-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path>
+                            </svg>
+                        </button>
+                        <div id="lista-venda-loja" class="hidden absolute z-50 w-full mt-1 bg-white border border-slate-200 rounded-md shadow-lg max-h-56 overflow-y-auto custom-scrollbar">
+                            <ul id="opcoes-venda-loja" class="py-1 text-xs text-slate-700 font-bold"></ul>
+                        </div>
+                        <input type="hidden" id="input-venda-loja" value="">
+                    </div>
+                </div>
+
+                <!-- Saída e Destino -->
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
-                        <label class="block text-[11px] font-semibold text-slate-500 uppercase tracking-wide mb-1.5">Filial de saída</label>
-                        <div class="relative w-full custom-dropdown" id="dropdown-venda-saida">
+                        <label class="block text-[11px] font-semibold text-slate-500 uppercase tracking-wide mb-1">Filial de saída <span class="text-red-500">*</span></label>
+                        <div class="relative custom-dropdown w-full" id="dropdown-venda-saida">
                             <button type="button" onclick="toggleDropdown('venda-saida')"
-                                    class="w-full bg-white border border-slate-300 rounded-sm py-2.5 px-3 text-sm font-medium text-slate-700 flex justify-between items-center hover:border-blue-400 transition-all outline-none">
-                                <span id="texto-venda-saida" class="truncate pr-2 text-left">— Selecione —</span>
-                                <svg class="seta w-4 h-4 text-slate-500 flex-shrink-0 ml-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                    class="w-full bg-white border border-slate-300 rounded-md py-2.5 px-3 text-xs font-bold text-slate-700 flex justify-between items-center hover:border-blue-400 transition-all outline-none">
+                                <span id="texto-venda-saida" class="truncate pr-2 text-left">— Selecione a saída —</span>
+                                <svg class="seta w-3.5 h-3.5 text-slate-500 flex-shrink-0 ml-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                                     <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path>
                                 </svg>
                             </button>
-                            <div id="lista-venda-saida" class="hidden absolute z-50 w-full mt-1 bg-white border border-slate-200 rounded-sm shadow-lg max-h-60 overflow-y-auto custom-scrollbar">
-                                <ul id="opcoes-venda-saida" class="py-1 text-sm text-slate-700 font-bold"></ul>
+                            <div id="lista-venda-saida" class="hidden absolute z-50 w-full mt-1 bg-white border border-slate-200 rounded-md shadow-lg max-h-56 overflow-y-auto custom-scrollbar">
+                                <ul id="opcoes-venda-saida" class="py-1 text-xs text-slate-700 font-bold"></ul>
                             </div>
                             <input type="hidden" id="input-venda-saida" value="">
                         </div>
                     </div>
                     <div>
-                        <label class="block text-[11px] font-semibold text-slate-500 uppercase tracking-wide mb-1.5">Filial de destino</label>
-                        <div class="relative w-full custom-dropdown" id="dropdown-venda-destino">
+                        <label class="block text-[11px] font-semibold text-slate-500 uppercase tracking-wide mb-1">Filial de destino <span class="text-red-500">*</span></label>
+                        <div class="relative custom-dropdown w-full" id="dropdown-venda-destino">
                             <button type="button" onclick="toggleDropdown('venda-destino')"
-                                    class="w-full bg-white border border-slate-300 rounded-sm py-2.5 px-3 text-sm font-medium text-slate-700 flex justify-between items-center hover:border-blue-400 transition-all outline-none">
-                                <span id="texto-venda-destino" class="truncate pr-2 text-left">— Selecione —</span>
-                                <svg class="seta w-4 h-4 text-slate-500 flex-shrink-0 ml-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                    class="w-full bg-white border border-slate-300 rounded-md py-2.5 px-3 text-xs font-bold text-slate-700 flex justify-between items-center hover:border-blue-400 transition-all outline-none">
+                                <span id="texto-venda-destino" class="truncate pr-2 text-left">— Selecione o destino —</span>
+                                <svg class="seta w-3.5 h-3.5 text-slate-500 flex-shrink-0 ml-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                                     <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path>
                                 </svg>
                             </button>
-                            <div id="lista-venda-destino" class="hidden absolute z-50 w-full mt-1 bg-white border border-slate-200 rounded-sm shadow-lg max-h-60 overflow-y-auto custom-scrollbar">
-                                <ul id="opcoes-venda-destino" class="py-1 text-sm text-slate-700 font-bold"></ul>
+                            <div id="lista-venda-destino" class="hidden absolute z-50 w-full mt-1 bg-white border border-slate-200 rounded-md shadow-lg max-h-56 overflow-y-auto custom-scrollbar">
+                                <ul id="opcoes-venda-destino" class="py-1 text-xs text-slate-700 font-bold"></ul>
                             </div>
                             <input type="hidden" id="input-venda-destino" value="">
                         </div>
                     </div>
                 </div>
-                <div>
-                    <label class="block text-[11px] font-semibold text-slate-500 uppercase tracking-wide mb-1.5">Evidências (PDF, planilha, imagens — adicione quantas quiser)</label>
-                    <button type="button" onclick="document.getElementById('input-evidencia-venda').click()"
-                            class="w-full border border-dashed border-slate-300 hover:border-blue-400 hover:text-blue-700 text-slate-500 text-xs font-bold py-2.5 rounded-sm transition-colors">
-                        <i class="fas fa-plus mr-1"></i> Adicionar evidência
+
+                <!-- Aviso de bloqueio entre filiais -->
+                <div id="aviso-bloqueio" class="hidden bg-red-50 border border-red-200 rounded-md p-3 text-xs text-red-700 flex items-start gap-2">
+                    <i class="fas fa-ban mt-0.5"></i>
+                    <span id="texto-aviso-bloqueio"></span>
+                </div>
+
+                <!-- Itens do pedido: SKU, Quantidade, PV da Venda (opcional) -->
+                <div class="border border-slate-200 rounded-md p-3.5 bg-slate-50/60">
+                    <div class="flex items-center justify-between mb-2">
+                        <label class="text-[11px] font-bold text-slate-600 uppercase tracking-wide">
+                            Itens da transferência <span class="text-red-500">*</span>
+                        </label>
+                        <span class="text-[10px] text-slate-400">PV da venda é opcional</span>
+                    </div>
+                    <div id="venda-itens-linhas" class="space-y-2"></div>
+                    <button type="button" onclick="adicionarLinhaItemVenda()"
+                            class="mt-2.5 w-full border border-dashed border-slate-300 bg-white hover:border-blue-400 hover:text-blue-700 text-slate-500 text-xs font-bold py-2 rounded-md transition-colors">
+                        <i class="fas fa-plus mr-1"></i> Adicionar outro item
                     </button>
-                    <input type="file" id="input-evidencia-venda" class="hidden" onchange="adicionarEvidencia(this, 'lista-evidencias-venda', 'venda')">
-                    <div id="lista-evidencias-venda" class="flex flex-col gap-1 mt-2"></div>
                 </div>
+
+                <!-- Observação -->
                 <div>
-                    <label class="block text-[11px] font-semibold text-slate-500 uppercase tracking-wide mb-1.5">Observações (opcional)</label>
-                    <textarea id="venda-obs" rows="2" placeholder="Ex.: cliente aguardando entrega"
-                              class="w-full px-3 py-2.5 rounded border text-sm outline-none transition-all bg-slate-50 border-slate-200 focus:ring-2 focus:ring-blue-700/20 focus:border-blue-700"></textarea>
+                    <label class="block text-[11px] font-semibold text-slate-500 uppercase tracking-wide mb-1">Observação <span class="text-red-500">*</span></label>
+                    <textarea id="venda-obs" rows="2" required placeholder="Informe detalhes relevantes da transferência..."
+                              class="w-full px-3 py-2 rounded-md border text-sm outline-none bg-slate-50 border-slate-200 focus:bg-white focus:border-blue-700"></textarea>
                 </div>
-                <button type="submit" class="w-full bg-blue-700 hover:bg-blue-800 text-white font-semibold py-3 rounded transition-all text-xs uppercase tracking-widest">
+
+                <!-- Evidências (Upload + Ctrl+V) -->
+                <div>
+                    <div class="flex items-center justify-between mb-1">
+                        <label class="text-[11px] font-semibold text-slate-500 uppercase tracking-wide">Evidências (PDF, planilha ou imagem)</label>
+                        <span class="text-[10px] font-semibold text-blue-700 bg-blue-50 px-2 py-0.5 rounded">
+                            <i class="fas fa-paste mr-1"></i>Aceita Ctrl+V (colar print)
+                        </span>
+                    </div>
+                    <label class="flex items-center justify-center gap-2 border border-dashed border-slate-300 hover:border-blue-400 bg-slate-50 hover:bg-blue-50/40 rounded-md p-3 cursor-pointer transition-colors">
+                        <i class="fas fa-cloud-upload-alt text-slate-400"></i>
+                        <span class="text-xs font-semibold text-slate-600">Clique para anexar arquivo(s) ou cole um print com <kbd class="bg-white border border-slate-200 px-1.5 py-0.5 rounded text-[10px]">Ctrl+V</kbd></span>
+                        <input type="file" id="venda-arquivos" multiple accept=".pdf,.xlsx,.xls,.csv,.png,.jpg,.jpeg,.webp" class="hidden" onchange="aoSelecionarArquivos(this, 'venda')">
+                    </label>
+                    <div id="lista-evidencias-venda" class="flex flex-wrap gap-2 mt-2"></div>
+                </div>
+
+                <p id="msg-form-venda" class="text-xs text-red-600 font-medium hidden"></p>
+
+                <button type="submit" id="btn-enviar-venda" class="w-full bg-blue-700 hover:bg-blue-800 text-white font-bold py-3 rounded-md uppercase text-xs tracking-widest transition-colors">
                     <i class="fas fa-paper-plane mr-2"></i> Enviar pedido avulso
                 </button>
             </form>
         </div>
     </div>
 
-    <!-- ==================== MODAL: RESPONDER AO ADMIN (AJUSTE) ==================== -->
-    <div id="modal-resposta-admin" class="fixed inset-0 bg-slate-900 bg-opacity-50 z-[60] hidden flex justify-center items-center backdrop-blur-sm px-4">
-        <div class="bg-white rounded-sm shadow-xl w-full max-w-lg p-6 relative max-h-[90vh] overflow-y-auto custom-scrollbar">
-            <button onclick="fecharModalAjuste()" class="absolute top-4 right-4 text-slate-400 hover:text-slate-700 transition-colors text-2xl font-medium leading-none outline-none">&times;</button>
-            <h2 class="text-lg font-bold text-slate-800 mb-1">Responder ao admin</h2>
-            <p id="modal-ajuste-info" class="text-xs text-slate-500 mb-3"></p>
-            <p id="modal-ajuste-motivo" class="text-[11px] text-red-700 bg-red-50 border border-red-200 rounded-sm px-3 py-2 mb-3"></p>
-
-            <label class="block text-[11px] font-semibold text-slate-500 uppercase tracking-wide mb-1.5">Novas evidências (adicione quantas quiser)</label>
-            <button type="button" onclick="document.getElementById('input-evidencia-ajuste').click()"
-                    class="w-full border border-dashed border-slate-300 hover:border-blue-400 hover:text-blue-700 text-slate-500 text-xs font-bold py-2.5 rounded-sm transition-colors">
-                <i class="fas fa-plus mr-1"></i> Adicionar evidência
-            </button>
-            <input type="file" id="input-evidencia-ajuste" class="hidden" onchange="adicionarEvidencia(this, 'lista-evidencias-ajuste', 'ajuste')">
-            <div id="lista-evidencias-ajuste" class="flex flex-col gap-1 mt-2"></div>
-
-            <label class="block text-[11px] font-semibold text-slate-500 uppercase tracking-wide mb-1.5 mt-3">O que foi ajustado / observação</label>
-            <textarea id="ajuste-obs" rows="3" placeholder="Ex.: ajustei a quantidade e anexei o orçamento corrigido"
-                      class="w-full px-3 py-2.5 rounded border text-sm outline-none transition-all bg-slate-50 border-slate-200 focus:ring-2 focus:ring-blue-700/20 focus:border-blue-700"></textarea>
-
-            <p id="msg-modal-ajuste" class="text-xs text-red-600 font-medium mt-2 hidden"></p>
-            <button onclick="confirmarAjusteAvulso()" id="btn-confirmar-ajuste" class="w-full bg-blue-700 hover:bg-blue-800 text-white font-medium py-3 rounded-sm uppercase text-sm mt-4 transition-colors">
-                Enviar ajuste
-            </button>
-        </div>
-    </div>
-
-    <!-- ==================== MODAL: AVISO DE REGRA DE BLOQUEIO ==================== -->
-    <div id="modal-aviso-regra" class="fixed inset-0 bg-slate-900 bg-opacity-60 z-[70] hidden flex justify-center items-center backdrop-blur-sm px-4">
-        <div class="bg-white rounded-sm shadow-xl w-full max-w-sm p-6 relative text-center">
-            <div class="w-12 h-12 rounded-full bg-red-100 text-red-600 flex items-center justify-center mx-auto mb-3">
-                <i class="fas fa-ban text-xl"></i>
-            </div>
-            <h2 class="text-lg font-bold text-slate-800 mb-2">Transferência não permitida</h2>
-            <p id="aviso-regra-texto" class="text-sm text-slate-600 mb-5"></p>
-            <button onclick="fecharModalAvisoRegra()" class="w-full bg-slate-900 hover:bg-slate-800 text-white font-medium py-3 rounded-sm uppercase text-sm transition-colors">
-                Ok, ciente
-            </button>
+    <!-- ==================== MODAL: DETALHES + RESPOSTA DE AJUSTE ==================== -->
+    <div id="modal-detalhe" class="fixed inset-0 bg-slate-900 bg-opacity-50 z-50 hidden flex justify-center items-center backdrop-blur-sm px-4 py-4">
+        <div id="modal-detalhe-box" class="bg-white rounded-md shadow-xl w-full max-w-4xl p-6 relative max-h-[92vh] overflow-y-auto custom-scrollbar">
+            <div id="modal-detalhe-conteudo"></div>
         </div>
     </div>
 
     <!-- Toast -->
-    <div id="toast" class="fixed bottom-6 left-1/2 -translate-x-1/2 bg-slate-900 text-white px-6 py-3 rounded-sm text-sm font-medium z-[99] shadow-xl hidden"></div>
+    <div id="toast" class="fixed bottom-6 left-1/2 -translate-x-1/2 bg-slate-900 text-white px-6 py-3 rounded-md text-sm font-medium z-[99] shadow-xl hidden"></div>
 
     <script type="module" src="app.js"></script>
 </body>

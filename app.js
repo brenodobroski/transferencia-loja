@@ -1,5 +1,5 @@
 /* =========================================================
-   Painel DA LOJA — Transferências Clima Rio · SUPABASE
+   Painel da LOJA (Gestor & Supervisor) — Transferências Clima Rio · SUPABASE
    ========================================================= */
 import { createClient } from "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm";
 
@@ -8,6 +8,7 @@ const SUPABASE_KEY = "sb_publishable_FqBFg4MmpasHAZ_RNjobYQ_6FqEQyG1";
 const supabase = createClient(SUPABASE_URL, SUPABASE_KEY);
 
 const LIMITE_ARQUIVO = 500 * 1024;
+const ROLES_PERMITIDOS = ["gestor", "supervisor"];
 
 const DIAS_SEMANA = [
   { n: 1, label: "Segunda-feira" }, { n: 2, label: "Terça-feira" },
@@ -16,21 +17,20 @@ const DIAS_SEMANA = [
   { n: 0, label: "Domingo" }
 ];
 
-let usuarioAtual = null; // linha da tabela usuarios
 let filiais = [];
-let transferenciasCache = {};
 let vendasCache = {};
-let transferenciaEmEdicao = null;
-let diaLiberado = null;
 let regrasCache = [];
+let usuarioAtual = null;
+
+let filtroFilialLoja = "";
+let filtroStatusVenda = "";
+let buscaVenda = "";
 let ajusteVendaId = null;
 
-/* ⬇ Permissões por role ⬇
-   gestor / supervisor → veem sugestões + todos os pedidos avulsos da filial + autorizações
-   vendedor (e demais) → NÃO veem sugestões, só os próprios pedidos avulsos */
-function ehGestor() {
-  return ["gestor", "supervisor"].includes(usuarioAtual?.role);
-}
+const evidenciasSelecionadas = {
+  venda: [],
+  ajuste: []
+};
 
 /* ---------- Utilitários ---------- */
 function $(id) { return document.getElementById(id); }
@@ -44,8 +44,33 @@ function mostrarToast(msg) {
 }
 
 function nomeLoja(id) {
-  const f = filiais.find(x => x.id === id);   // tabela "filiais" do Supabase
-  return f ? `${f.id} - ${f.nome}` : id;      // ⬅ sempre "código - nome"
+  const f = filiais.find(x => x.id === id);
+  return f ? `${f.id} - ${f.nome}` : id;
+}
+
+function filiaisAtivas() {
+  return filiais.filter(f => f.ativa !== false);
+}
+
+function filiaisDoUsuario() {
+  const ativas = filiaisAtivas();
+  if (!usuarioAtual) return ativas;
+  if (usuarioAtual.role === "supervisor") {
+    if (Array.isArray(usuarioAtual.filiais) && usuarioAtual.filiais.length > 0) {
+      return ativas.filter(f => usuarioAtual.filiais.includes(f.id));
+    }
+    return ativas;
+  }
+  return ativas.filter(f => f.id === usuarioAtual.filial);
+}
+
+function diaAtendimentoFilial(filialId) {
+  const f = filiais.find(x => x.id === filialId);
+  if (!f || f.dia_semana === null || f.dia_semana === undefined) return null;
+  const diaObj = DIAS_SEMANA.find(d => d.n === f.dia_semana);
+  if (!diaObj) return null;
+  const ehHoje = new Date().getDay() === f.dia_semana;
+  return { label: diaObj.label, ehHoje };
 }
 
 function dataHoraBr(iso) {
@@ -58,36 +83,6 @@ function escapeHtml(s) {
   }[c]));
 }
 
-function lerArquivo(inputFile) {
-  return new Promise((resolve, reject) => {
-    const arquivo = inputFile.files[0];
-    if (!arquivo) { reject(new Error("Selecione um arquivo.")); return; }
-    if (arquivo.size > LIMITE_ARQUIVO) { reject(new Error("Arquivo muito grande (máx. 500 KB).")); return; }
-    const reader = new FileReader();
-    reader.onload = () => resolve({ nome: arquivo.name, conteudo: reader.result });
-    reader.onerror = () => reject(new Error("Falha ao ler o arquivo."));
-    reader.readAsDataURL(arquivo);
-  });
-}
-
-function lerArquivoBruto(arquivo) {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(reader.result);
-    reader.onerror = () => reject(new Error("Falha ao ler " + arquivo.name));
-    reader.readAsDataURL(arquivo);
-  });
-}
-
-async function carregarExtras() {
-  const [{ data: regras }, { data: cfg }] = await Promise.all([
-    supabase.from("regras_bloqueio").select("*"),
-    supabase.from("configuracoes").select("valor").eq("chave", "dia_pedido_avulso").maybeSingle()
-  ]);
-  regrasCache = regras || [];
-  diaLiberado = cfg?.valor ?? null;
-}
-
 function baixarArquivo(nome, conteudoDataUrl) {
   const a = document.createElement("a");
   a.href = conteudoDataUrl;
@@ -97,8 +92,116 @@ function baixarArquivo(nome, conteudoDataUrl) {
   a.remove();
 }
 
+function copiarTexto(texto) {
+  navigator.clipboard.writeText(texto).then(() => {
+    mostrarToast(`Pedido ${texto} copiado!`);
+  });
+}
+
+/* ---------- Compressão automática de imagens + Leitura ---------- */
+function lerArquivoBruto(arquivo) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result);
+    reader.onerror = () => reject(new Error(`Falha ao ler "${arquivo.name}".`));
+    reader.readAsDataURL(arquivo);
+  });
+}
+
+async function processarArquivoEvidencia(arquivo) {
+  if (arquivo.type.startsWith("image/")) {
+    return new Promise((resolve, reject) => {
+      const img = new Image();
+      const url = URL.createObjectURL(arquivo);
+      img.onload = () => {
+        URL.revokeObjectURL(url);
+        const MAX_DIM = 1400;
+        let { width, height } = img;
+        if (width > MAX_DIM || height > MAX_DIM) {
+          const ratio = Math.min(MAX_DIM / width, MAX_DIM / height);
+          width = Math.round(width * ratio);
+          height = Math.round(height * ratio);
+        }
+        const canvas = document.createElement("canvas");
+        canvas.width = width;
+        canvas.height = height;
+        canvas.getContext("2d").drawImage(img, 0, 0, width, height);
+        resolve(canvas.toDataURL("image/jpeg", 0.78));
+      };
+      img.onerror = () => {
+        URL.revokeObjectURL(url);
+        reject(new Error(`Não foi possível processar a imagem "${arquivo.name}".`));
+      };
+      img.src = url;
+    });
+  }
+
+  if (arquivo.size > LIMITE_ARQUIVO) {
+    throw new Error(`"${arquivo.name}" excede 500 KB. Exporte um arquivo mais leve.`);
+  }
+  return lerArquivoBruto(arquivo);
+}
+
+function aoSelecionarArquivos(input, chave) {
+  const arquivos = [...(input.files || [])];
+  arquivos.forEach(arquivo => {
+    evidenciasSelecionadas[chave].push({ nome: arquivo.name, arquivo });
+  });
+  input.value = "";
+  renderizarChipsEvidencias(chave);
+}
+
+function removerEvidenciaSelecionada(chave, idx) {
+  evidenciasSelecionadas[chave].splice(idx, 1);
+  renderizarChipsEvidencias(chave);
+}
+
+function renderizarChipsEvidencias(chave) {
+  const container = $(chave === "venda" ? "lista-evidencias-venda" : "lista-evidencias-ajuste");
+  if (!container) return;
+  const lista = evidenciasSelecionadas[chave];
+  container.innerHTML = lista.map((item, i) => `
+    <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-slate-200 bg-slate-100 text-[11px] font-semibold text-slate-700">
+      <i class="fas ${item.arquivo.type.startsWith("image/") ? "fa-image text-blue-600" : "fa-paperclip text-slate-400"}"></i>
+      <span class="truncate max-w-[180px]">${escapeHtml(item.nome)}</span>
+      <button type="button" onclick="removerEvidenciaSelecionada('${chave}', ${i})" class="text-slate-400 hover:text-red-600 font-bold ml-1">&times;</button>
+    </span>`).join("");
+}
+
+// Suporte a Ctrl+V (colar print) nos modais de Novo Pedido e Ajuste
+document.addEventListener("paste", e => {
+  const modalNovoAberto = !$("modal-pedido-avulso")?.classList.contains("hidden");
+  const modalAjusteAberto = !$("modal-detalhe")?.classList.contains("hidden") && Boolean(ajusteVendaId);
+  if (!modalNovoAberto && !modalAjusteAberto) return;
+
+  const itens = [...(e.clipboardData?.items || [])];
+  const imgItem = itens.find(item => item.type.startsWith("image/"));
+  if (!imgItem) return;
+
+  const blob = imgItem.getAsFile();
+  if (!blob) return;
+
+  const chave = modalNovoAberto ? "venda" : "ajuste";
+  const nome = `print-${new Date().toTimeString().slice(0, 8).replace(/:/g, "")}.jpg`;
+  const arquivo = new File([blob], nome, { type: blob.type });
+
+  evidenciasSelecionadas[chave].push({ nome, arquivo });
+  renderizarChipsEvidencias(chave);
+  mostrarToast(`Print "${nome}" anexado!`);
+});
+
+/* ---------- Status derivado dos Pedidos Avulsos ---------- */
+function ehReenviado(v) {
+  return v.status === "pendente" && Array.isArray(v.ajustes) && v.ajustes.length > 0;
+}
+
+function statusChaveVenda(v) {
+  if (ehReenviado(v)) return "reenviado";
+  return v.status;
+}
+
 /* =========================================================
-   DROPDOWNS CUSTOMIZADOS
+   DROPDOWNS CUSTOMIZADOS + FECHAR MODAIS COM ESC / BACKDROP
    ========================================================= */
 function toggleDropdown(id) {
   document.querySelectorAll(".custom-dropdown").forEach(drop => {
@@ -124,6 +227,22 @@ document.addEventListener("click", e => {
       const s = drop.querySelector(".seta");
       if (l) l.classList.add("hidden");
       if (s) s.classList.remove("girada");
+    }
+  });
+});
+
+document.addEventListener("keydown", e => {
+  if (e.key !== "Escape") return;
+  if (!$("modal-pedido-avulso").classList.contains("hidden")) fecharModalNovoPedido();
+  if (!$("modal-detalhe").classList.contains("hidden")) fecharModalDetalhe();
+});
+
+document.querySelectorAll('[id^="modal-"]').forEach(modal => {
+  modal.addEventListener("click", e => {
+    if (e.target === modal) {
+      if (modal.id === "modal-pedido-avulso") fecharModalNovoPedido();
+      else if (modal.id === "modal-detalhe") fecharModalDetalhe();
+      else modal.classList.add("hidden");
     }
   });
 });
@@ -158,93 +277,95 @@ function preencherDropdown(id, opcoes, valorAtual, placeholder) {
   }
 }
 
-async function carregarFiliais() {
-  const { data } = await supabase.from("filiais").select("*").order("id");
-  filiais = data || [];
-  renderizarDropdownCadastro();
-  renderizarDropdownsVenda();
+/* =========================================================
+   LOGIN / CADASTRO / LOGOUT (Apenas Gestor & Supervisor)
+   ========================================================= */
+function alternarAbaAuth(aba) {
+  const isLogin = aba === "login";
+  $("login-form").classList.toggle("hidden", !isLogin);
+  $("cadastro-form").classList.toggle("hidden", isLogin);
+  $("tab-auth-login").className = isLogin
+    ? "py-1.5 text-xs font-bold rounded bg-white text-slate-900 shadow-sm transition-all"
+    : "py-1.5 text-xs font-bold rounded text-slate-500 hover:text-slate-900 transition-all";
+  $("tab-auth-cadastro").className = !isLogin
+    ? "py-1.5 text-xs font-bold rounded bg-white text-slate-900 shadow-sm transition-all"
+    : "py-1.5 text-xs font-bold rounded text-slate-500 hover:text-slate-900 transition-all";
 }
 
-function renderizarDropdownCadastro() {
+async function inicializarDropdownCadastro() {
+  const { data } = await supabase.from("filiais").select("*").order("id");
+  filiais = data || [];
   preencherDropdown(
     "cad-filial",
-    filiais.map(f => ({ valor: f.id, texto: f.nome })),   // ⬅ vindo do Supabase
-    $("input-cad-filial").value,
+    filiaisAtivas().map(f => ({ valor: f.id, texto: `${f.id} - ${f.nome}` })),
+    "",
     "— Selecione sua filial —"
   );
 }
+inicializarDropdownCadastro();
 
-/* =========================================================
-   CADASTRO
-   ========================================================= */
-function abrirModalCadastro() {
-  $("form-cadastro").reset();
-  $("input-cad-filial").value = "";
-  renderizarDropdownCadastro();
-  $("msg-cadastro").classList.add("hidden");
-  $("modal-cadastro").classList.remove("hidden");
-}
-
-function fecharModalCadastro() {
-  $("modal-cadastro").classList.add("hidden");
-}
-
-$("form-cadastro").addEventListener("submit", async e => {
+$("cadastro-form").addEventListener("submit", async e => {
   e.preventDefault();
-  const msg = $("msg-cadastro");
-  const btn = $("btn-cadastrar");
-
+  const btn = $("cad-botao");
+  const msg = $("cad-msg");
   const nome = $("cad-nome").value.trim();
-  const email = $("cad-email").value.trim().toLowerCase();
+  const email = $("cad-email").value.trim();
   const filial = $("input-cad-filial").value;
   const senha = $("cad-senha").value;
 
   if (!filial) {
-    msg.innerText = "Selecione sua filial.";
     msg.className = "text-xs font-medium text-red-600";
+    msg.innerText = "Selecione sua filial.";
     msg.classList.remove("hidden");
     return;
   }
 
   btn.disabled = true;
   btn.innerText = "Enviando...";
+  msg.classList.add("hidden");
 
   try {
     const { data, error } = await supabase.auth.signUp({ email, password: senha });
     if (error) throw error;
-
-    const { error: erroPerfil } = await supabase.from("usuarios").insert([{
-      id: data.user.id,
-      nome,
-      filial,
-      email,
-      role: "pendente"
-    }]);
-    if (erroPerfil) throw erroPerfil;
-
-    msg.innerText = "Cadastro enviado! Você poderá entrar assim que o administrador aprovar.";
-    msg.className = "text-xs font-medium text-green-600";
-    msg.classList.remove("hidden");
-    $("form-cadastro").reset();
+    if (data.user) {
+      await supabase.from("usuarios").upsert([{
+        id: data.user.id,
+        nome,
+        email,
+        filial,
+        role: "pendente"
+      }]);
+    }
+    await supabase.auth.signOut();
+    $("cadastro-form").reset();
     $("input-cad-filial").value = "";
-    renderizarDropdownCadastro();
-
-    setTimeout(fecharModalCadastro, 2500);
+    inicializarDropdownCadastro();
+    msg.className = "text-xs font-medium text-green-700 bg-green-50 border border-green-200 p-2.5 rounded-md";
+    msg.innerText = "Solicitação enviada! Aguarde a aprovação do administrador como Gestor ou Supervisor.";
+    msg.classList.remove("hidden");
   } catch (err) {
-    msg.innerText = err.message.includes("already registered")
-      ? "Este e-mail já está cadastrado."
-      : "Erro no cadastro: " + err.message;
     msg.className = "text-xs font-medium text-red-600";
+    msg.innerText = err.message;
     msg.classList.remove("hidden");
   } finally {
     btn.disabled = false;
-    btn.innerText = "Enviar cadastro para aprovação";
+    btn.innerText = "Solicitar cadastro";
   }
 });
 
-/* =========================================================
-   LOGIN / LOGOUT
-   ========================================================= */
+function aplicarPerfilNaInterface(perfil) {
+  usuarioAtual = perfil;
+  const cargoLabel = perfil.role === "supervisor" ? "Supervisor" : "Gestor";
+  $("perfil-nome").innerText = perfil.nome;
+  $("perfil-cargo").innerText = perfil.role === "supervisor"
+    ? `${cargoLabel} · Multi-filial`
+    : `${cargoLabel} · ${nomeLoja(perfil.filial)}`;
+  $("perfil-iniciais").innerText = perfil.nome.substring(0, 2).toUpperCase();
+
+  // Mostra filtro de filial apenas para Supervisor
+  $("dropdown-filtro-filial-loja").classList.toggle("hidden", perfil.role !== "supervisor");
+}
+
 $("login-form").addEventListener("submit", async e => {
   e.preventDefault();
   const btn = $("login-botao");
@@ -252,11 +373,11 @@ $("login-form").addEventListener("submit", async e => {
   btn.disabled = true;
   $("login-erro").classList.add("hidden");
 
+  const email = $("login-email").value.trim();
+  const senha = $("login-senha").value;
+
   try {
-    const { data, error } = await supabase.auth.signInWithPassword({
-      email: $("login-email").value.trim(),
-      password: $("login-senha").value
-    });
+    const { data, error } = await supabase.auth.signInWithPassword({ email, password: senha });
     if (error) throw error;
 
     const { data: perfil, error: erroPerfil } = await supabase
@@ -265,11 +386,17 @@ $("login-form").addEventListener("submit", async e => {
       .eq("id", data.user.id)
       .single();
 
-    if (erroPerfil || !perfil) throw new Error("Perfil não encontrado. Contate o administrador.");
+    if (erroPerfil || !perfil) throw new Error("Usuário sem perfil cadastrado. Solicite acesso.");
     if (perfil.role === "pendente") throw new Error("Seu cadastro ainda está aguardando aprovação do administrador.");
+    if (!ROLES_PERMITIDOS.includes(perfil.role)) {
+      throw new Error("Acesso exclusivo para Gestores e Supervisores de loja.");
+    }
 
-    usuarioAtual = perfil;
-    await entrarNoApp();
+    aplicarPerfilNaInterface(perfil);
+    $("tela-login").classList.add("hidden");
+    $("app").classList.remove("hidden");
+    await atualizarTudo();
+    iniciarRealtime();
   } catch (err) {
     await supabase.auth.signOut();
     $("login-erro").innerText = err.message.includes("Invalid login")
@@ -282,45 +409,29 @@ $("login-form").addEventListener("submit", async e => {
   }
 });
 
-async function entrarNoApp() {
-  $("perfil-nome").innerText = usuarioAtual.nome;
-  $("perfil-email").innerText = `${usuarioAtual.email} · ${usuarioAtual.role}`;
-  $("perfil-iniciais").innerText = usuarioAtual.nome.substring(0, 2).toUpperCase();
-  $("topbar-loja").innerText = nomeLoja(usuarioAtual.filial);
-
-  $("btn-aba-sugestoes").classList.toggle("hidden", !ehGestor());
-
-  $("tela-login").classList.add("hidden");
-  $("app").classList.remove("hidden");
-
-  await carregarFiliais();
-  await atualizarTudo();
-  iniciarRealtime();
-  mudarAba("inicio");
-}
-
 async function sairDoSistema() {
   await supabase.auth.signOut();
   if (canalRealtime) {
     supabase.removeChannel(canalRealtime);
-    canalRealtime = null; // ⬅ permite reconectar no próximo login
+    canalRealtime = null;
   }
-  usuarioAtual = null;
   $("app").classList.add("hidden");
   $("tela-login").classList.remove("hidden");
   $("login-senha").value = "";
 }
 
-// Sessão persistida pelo Supabase — entra direto se já estiver logado
 (async () => {
-  await carregarFiliais(); // filiais têm leitura pública (necessário p/ o cadastro)
-  await carregarExtras();
   const { data: { session } } = await supabase.auth.getSession();
   if (!session) return;
   const { data: perfil } = await supabase.from("usuarios").select("*").eq("id", session.user.id).single();
-  if (perfil && perfil.role !== "pendente") {
-    usuarioAtual = perfil;
-    await entrarNoApp();
+  if (perfil && ROLES_PERMITIDOS.includes(perfil.role)) {
+    aplicarPerfilNaInterface(perfil);
+    $("tela-login").classList.add("hidden");
+    $("app").classList.remove("hidden");
+    await atualizarTudo();
+    iniciarRealtime();
+  } else if (session) {
+    await supabase.auth.signOut();
   }
 })();
 
@@ -346,10 +457,7 @@ function toggleMobileMenu() {
 }
 
 function mudarAba(aba) {
-  // ⬅ Vendedor não acessa Sugestões — redireciona para Pedidos Avulsos
-  if (aba === "sugestoes" && !ehGestor()) aba = "vendas";
-
-  ["inicio", "sugestoes", "vendas"].forEach(s => {
+  ["inicio", "vendas", "calendario", "sugestoes"].forEach(s => {
     $("secao-" + s).classList.add("hidden");
     const btn = $("btn-aba-" + s);
     btn.classList.remove("border-blue-400", "bg-slate-800", "text-slate-200");
@@ -361,152 +469,139 @@ function mudarAba(aba) {
   btnAtivo.classList.add("border-blue-400", "bg-slate-800", "text-slate-200");
 
   const titulos = {
-    inicio:    ["Início", "Visão geral das suas transferências."],
-    sugestoes: ["Sugestões de Transferência", "Disponível em breve."],
-    vendas:    ["Pedidos Avulsos", "Envie pedidos avulsos com evidências e acompanhe o retorno do admin."]
+    inicio:    ["Início", "Acompanhe seus pedidos avulsos e solicitações de transferência."],
+    vendas:    ["Pedidos Avulsos", "Abra novos pedidos a qualquer momento e acompanhe o retorno da equipe de transferências."],
+    calendario:["Calendário", "Dias de atendimento da filial e histórico de envios."],
+    sugestoes: ["Sugestões de Transferência", "Disponível em breve."]
   };
   $("titulo-pagina").innerText = titulos[aba][0];
   $("subtitulo-pagina").innerText = titulos[aba][1];
 
+  if (aba === "calendario") renderizarCalendario();
   if (window.innerWidth < 768) toggleMobileMenu();
 }
 
 async function atualizarTudo(mostrarAviso = false) {
-  await carregarTransferencias();
-  await carregarVendasSupabase();
-  await carregarExtras();
-  renderizarDiaAvulso();
-  renderizarFiltrosLoja();
+  await Promise.all([
+    carregarFiliais(),
+    carregarRegras()
+  ]);
+  await carregarVendasLoja();
+  renderizarFiltros();
   renderizarInicio();
-  renderizarTransferencias();
   renderizarVendas();
+  if (!$("secao-calendario").classList.contains("hidden")) renderizarCalendario();
   if (mostrarAviso) mostrarToast("Dados atualizados.");
 }
 
 /* =========================================================
-   DADOS — SUPABASE
+   DADOS — SUPABASE & REALTIME
    ========================================================= */
-async function carregarTransferencias() {
-  if (!usuarioAtual || !ehGestor()) return; // ⬅ só gestor/supervisor carregam sugestões
-  const { data } = await supabase
-    .from("sugestoes")
-    .select("*")
-    .eq("filial", usuarioAtual.filial)
-    .order("data_envio", { ascending: false });
-  transferenciasCache = {};
-  (data || []).forEach(t => { transferenciasCache[t.id] = t; });
-  window.transferenciasCache = transferenciasCache;
+async function carregarFiliais() {
+  const { data } = await supabase.from("filiais").select("*").order("id");
+  filiais = data || [];
 }
 
-/* ---------- Realtime ---------- */
+async function carregarRegras() {
+  const { data } = await supabase.from("regras_bloqueio").select("*");
+  regrasCache = data || [];
+}
+
+async function carregarVendasLoja() {
+  const permitidas = filiaisDoUsuario().map(f => f.id);
+  let query = supabase
+    .from("vendas_casadas")
+    .select("*")
+    .order("data_envio", { ascending: false });
+
+  if (usuarioAtual.role === "gestor" && usuarioAtual.filial) {
+    query = query.or(`loja_id.eq.${usuarioAtual.filial},filial_destino.eq.${usuarioAtual.filial},filial_saida.eq.${usuarioAtual.filial}`);
+  }
+
+  const { data } = await query;
+  const filtradas = (data || []).filter(v =>
+    permitidas.includes(v.loja_id) ||
+    permitidas.includes(v.filial_destino) ||
+    permitidas.includes(v.filial_saida)
+  );
+
+  vendasCache = {};
+  filtradas.forEach(v => { vendasCache[v.id] = v; });
+  return filtradas;
+}
+
 let canalRealtime = null;
 
 function iniciarRealtime() {
   if (canalRealtime) return;
-  canalRealtime = supabase.channel("loja-realtime-" + usuarioAtual.filial);
-
-  // Sugestões: só gestor/supervisor
-  if (ehGestor()) {
-    canalRealtime.on("postgres_changes",
-      { event: "*", schema: "public", table: "sugestoes", filter: `filial=eq.${usuarioAtual.filial}` },
-      () => {
-        carregarTransferencias().then(() => {
-          renderizarInicio();
-          renderizarTransferencias();
-        });
-      });
-  }
-
+  canalRealtime = supabase.channel("loja-realtime");
   canalRealtime
-    .on("postgres_changes",
-      { event: "*", schema: "public", table: "filiais" },
-      () => {
-        carregarFiliais();
-      })
-    .on("postgres_changes",
-      { event: "*", schema: "public", table: "vendas_casadas" },
-      () => {
-        carregarVendasSupabase().then(() => {
-          renderizarVendas();
-          renderizarInicio();
-        });
-      })
-    .on("postgres_changes",
-      { event: "*", schema: "public", table: "autorizacoes_venda", filter: `usuario_id=eq.${usuarioAtual.id}` },
-      () => {
-        carregarVendasSupabase().then(renderizarVendas);
-      })
-    .on("postgres_changes",
-      { event: "*", schema: "public", table: "configuracoes" },
-      () => {
-        carregarExtras().then(renderizarDiaAvulso);
-      })
-    .on("postgres_changes",
-      { event: "*", schema: "public", table: "regras_bloqueio" },
-      () => {
-        carregarExtras();
-      })
+    .on("postgres_changes", { event: "*", schema: "public", table: "vendas_casadas" }, () => {
+      carregarVendasLoja().then(() => {
+        renderizarInicio();
+        renderizarVendas();
+      });
+    })
+    .on("postgres_changes", { event: "*", schema: "public", table: "filiais" }, () => atualizarTudo())
+    .on("postgres_changes", { event: "*", schema: "public", table: "regras_bloqueio" }, () => {
+      carregarRegras().then(() => verificarBloqueioRota());
+    })
     .subscribe();
 }
 
 /* =========================================================
-   ABA: INÍCIO
+   ABA: INÍCIO (KPIs + Atenção Necessária + Atividade Recente)
    ========================================================= */
-function statusSugestaoAtual() {
-  const f = filiais.find(x => x.id === usuarioAtual?.filial);
-  const janelaDias = f?.periodicidade === "quinzenal" ? 15 : 7;
-  const limite = new Date();
-  limite.setDate(limite.getDate() - janelaDias);
+function renderizarBannerDiaFilial() {
+  const container = $("banner-dia-filial");
+  if (!container || !usuarioAtual) return;
 
-  const recentes = Object.values(transferenciasCache)
-    .filter(t => new Date(t.data_envio) >= limite)
-    .sort((a, b) => new Date(b.data_envio) - new Date(a.data_envio));
-
-  if (recentes.length === 0) return { txt: "Nenhuma sugestão enviada no período", cor: "red" };
-  const t = recentes[0];
-  if (t.status === "pedido")     return { txt: "Pedido feito", cor: "green" };
-  if (t.status === "respondido") return { txt: "Sua resposta foi devolvida — aguardando pedido", cor: "sky" };
-  return { txt: "Nova sugestão aguardando sua resposta", cor: "amber" };
-}
-
-async function renderizarInicio() {
-  const vendas = Object.values(vendasCache);
-
-  // ⬅ Início do VENDEDOR: só pedidos avulsos
-  if (!ehGestor()) {
-    const pendentes = vendas.filter(v => v.status === "pendente").length;
-    const aguardandoAut = vendas.filter(v => v.status === "aguardando_autorizacoes").length;
-    const aprovadas = vendas.filter(v => v.status === "aprovado").length;
-    const negadas = vendas.filter(v => v.status === "negado" || v.status === "negado_permanente").length;
-
-    const card = (numero, rotulo, cor, icone) => `
-      <div class="bg-white border border-slate-200 rounded-sm p-5 border-t-4 ${cor}">
-        <div class="flex items-center justify-between mb-2">
-          <span class="text-[11px] font-bold text-slate-400 uppercase tracking-wide">${rotulo}</span>
-          <i class="fas ${icone} text-slate-300"></i>
-        </div>
-        <span class="text-3xl font-extrabold text-slate-900">${numero}</span>
+  if (usuarioAtual.role === "supervisor") {
+    container.innerHTML = `
+      <div class="bg-blue-50/70 border border-blue-200 rounded-md px-4 py-3 flex items-center gap-3 text-xs text-blue-900">
+        <i class="fas fa-info-circle text-blue-600 text-sm flex-shrink-0"></i>
+        <span>Você pode abrir pedidos avulsos <strong>a qualquer momento</strong>. Cada pedido será respondido pela equipe de transferências no <strong>dia de atendimento da respectiva filial</strong>.</span>
       </div>`;
-
-    $("cards-resumo").innerHTML =
-      card(pendentes, "aguardando admin", "border-t-indigo-400", "fa-hourglass-half") +
-      card(aguardandoAut, "aguardando autorizações", "border-t-amber-400", "fa-user-shield") +
-      card(aprovadas, "aprovados", "border-t-green-500", "fa-check-circle") +
-      card(negadas, "negados", "border-t-red-400", "fa-times-circle");
-
-    renderizarAtividade([], vendas);
     return;
   }
 
-  const transf = Object.values(transferenciasCache);
+  const diaInfo = diaAtendimentoFilial(usuarioAtual.filial);
+  if (!diaInfo) {
+    container.innerHTML = `
+      <div class="bg-blue-50/70 border border-blue-200 rounded-md px-4 py-3 flex items-center gap-3 text-xs text-blue-900">
+        <i class="fas fa-info-circle text-blue-600 text-sm flex-shrink-0"></i>
+        <span>Você pode registrar pedidos avulsos <strong>a qualquer momento</strong>. A equipe de transferências responderá conforme a agenda da sua filial.</span>
+      </div>`;
+    return;
+  }
 
-  const novas = transf.filter(t => t.status === "sugerido").length;
-  const devolvidas = transf.filter(t => t.status === "respondido").length;
-  const pedidos = transf.filter(t => t.status === "pedido").length;
-  const vendasPendentes = vendas.filter(v => v.status === "pendente").length;
+  container.innerHTML = `
+    <div class="${diaInfo.ehHoje ? "bg-emerald-50 border-emerald-200 text-emerald-900" : "bg-blue-50/70 border-blue-200 text-blue-900"} border rounded-md px-4 py-3 flex items-center gap-3 text-xs">
+      <i class="fas ${diaInfo.ehHoje ? "fa-calendar-check text-emerald-600" : "fa-calendar-day text-blue-600"} text-sm flex-shrink-0"></i>
+      <span>
+        Pedidos avulsos ficam <strong>sempre abertos</strong> para envio. O dia de resposta da filial <strong>${nomeLoja(usuarioAtual.filial)}</strong> é <strong>${diaInfo.label}</strong>${diaInfo.ehHoje ? " (<strong>hoje!</strong>)" : ""}.
+      </span>
+    </div>`;
+}
+
+function renderizarInicio() {
+  renderizarBannerDiaFilial();
+  const vendas = Object.values(vendasCache);
+
+  const aguardandoAnalise = vendas.filter(v => v.status === "pendente" && !ehReenviado(v));
+  const ajusteSolicitado = vendas.filter(v => v.status === "negado");
+  const reenviados = vendas.filter(v => ehReenviado(v));
+  const aprovados = vendas.filter(v => v.status === "aprovado");
+
+  // Badge na sidebar para pedidos que precisam de ajuste da loja
+  const badgeAjustes = $("badge-menu-ajustes");
+  if (badgeAjustes) {
+    badgeAjustes.innerText = ajusteSolicitado.length;
+    badgeAjustes.classList.toggle("hidden", ajusteSolicitado.length === 0);
+  }
 
   const card = (numero, rotulo, cor, icone) => `
-    <div class="bg-white border border-slate-200 rounded-sm p-5 border-t-4 ${cor}">
+    <div class="bg-white border border-slate-200 rounded-md p-5 border-t-4 ${cor}">
       <div class="flex items-center justify-between mb-2">
         <span class="text-[11px] font-bold text-slate-400 uppercase tracking-wide">${rotulo}</span>
         <i class="fas ${icone} text-slate-300"></i>
@@ -514,880 +609,739 @@ async function renderizarInicio() {
       <span class="text-3xl font-extrabold text-slate-900">${numero}</span>
     </div>`;
 
+  // Ordem padronizada: Aguardando análise -> Ajuste solicitado -> Reenviados pela loja -> Aprovados
   $("cards-resumo").innerHTML =
-    card(novas, "novas sugestões", "border-t-amber-400", "fa-inbox") +
-    card(devolvidas, "aguardando pedido", "border-t-sky-400", "fa-paper-plane") +
-    card(pedidos, "pedidos registrados", "border-t-green-500", "fa-check-circle") +
-    card(vendasPendentes, "pedidos avulsos pendentes", "border-t-indigo-400", "fa-box-open");
+    card(aguardandoAnalise.length, "aguardando análise", "border-t-indigo-500", "fa-inbox") +
+    card(ajusteSolicitado.length, "ajuste solicitado", "border-t-amber-400", "fa-exclamation-circle") +
+    card(reenviados.length, "reenviados pela loja", "border-t-blue-500", "fa-reply") +
+    card(aprovados.length, "aprovados", "border-t-green-500", "fa-check-circle");
 
-  renderizarMinhaAgenda();
-  renderizarAtividade(transf, vendas);
+  renderizarFilaAtencao([...ajusteSolicitado, ...reenviados, ...aguardandoAnalise]);
+  renderizarAtividade(vendas);
 }
 
-function renderizarMinhaAgenda() {
-  const f = filiais.find(x => x.id === usuarioAtual?.filial);
-  if (!f) return;
+function renderizarFilaAtencao(lista) {
+  const container = $("fila-atencao");
+  if (!container) return;
 
-  const st = statusSugestaoAtual();
-  const cores = {
-    red:   "text-red-600 bg-red-50 border-red-200",
-    amber: "text-amber-700 bg-amber-50 border-amber-200",
-    sky:   "text-sky-700 bg-sky-50 border-sky-200",
-    green: "text-green-700 bg-green-50 border-green-200"
-  };
+  if (lista.length === 0) {
+    container.innerHTML = `
+      <div class="py-10 text-center">
+        <p class="text-sm font-semibold text-slate-500">Nenhum pedido pendente no momento</p>
+        <p class="text-xs text-slate-400 mt-0.5">Clique em "Novo pedido avulso" no topo para abrir uma solicitação.</p>
+      </div>`;
+    return;
+  }
 
-  const diaLabel = f.dia_semana !== null && f.dia_semana !== undefined
-    ? DIAS_SEMANA.find(d => d.n === f.dia_semana)?.label
-    : null;
+  container.innerHTML = `<div class="divide-y divide-slate-100">` + lista.slice(0, 8).map(v => {
+    const precisaAjuste = v.status === "negado";
+    const itensResumo = resumirItensInline(v.itens);
 
-  $("minha-agenda").innerHTML = `
-    <div class="flex flex-col sm:flex-row sm:items-center gap-3 flex-wrap">
-      <div class="flex items-center gap-3">
-        <div class="w-11 h-11 rounded bg-blue-100 text-blue-700 flex items-center justify-center">
-          <i class="fas fa-calendar-day text-lg"></i>
-        </div>
-        <div>
-          <p class="text-sm font-bold text-slate-800">${escapeHtml(nomeLoja(f.id))}</p>
-          <p class="text-xs text-slate-400">
-            ${f.periodicidade === "quinzenal" ? "Sugestões quinzenais" : "Sugestões semanais"}
-            ${diaLabel ? ` · todo(a) <strong class="text-slate-600">${diaLabel}</strong>` : ' · <span class="text-amber-600 font-bold">dia não definido pelo admin</span>'}
+    return `
+      <div onclick="abrirModalDetalheVenda('${v.id}')" class="px-5 py-3.5 ${precisaAjuste ? "bg-amber-50/40 hover:bg-amber-50/80" : "hover:bg-slate-50"} transition-colors cursor-pointer flex items-center justify-between gap-4">
+        <div class="min-w-0 flex-1">
+          <div class="flex items-center gap-2 flex-wrap">
+            <span class="font-bold text-sm text-slate-900">${nomeLoja(v.filial_saida)} <span class="text-slate-400 font-normal">→</span> ${nomeLoja(v.filial_destino)}</span>
+            ${usuarioAtual.role === "supervisor" ? `<span class="text-[10px] font-semibold text-slate-500 bg-slate-100 px-2 py-0.5 rounded-full">${nomeLoja(v.loja_id)}</span>` : ""}
+          </div>
+          <p class="text-xs text-slate-500 mt-0.5 truncate">
+            ${escapeHtml(v.usuario_nome || nomeLoja(v.loja_id))} · ${dataHoraBr(v.data_envio)}
+            ${itensResumo ? `<span class="text-slate-700 font-medium"> · ${itensResumo}</span>` : ""}
+            ${precisaAjuste && v.motivo_negacao ? `<span class="text-amber-800 font-medium"> · Ajuste: ${escapeHtml(v.motivo_negacao)}</span>` : ""}
           </p>
         </div>
-      </div>
-      <span class="text-[11px] font-bold px-3 py-1.5 rounded-sm border ${cores[st.cor]} sm:ml-auto">${st.txt}</span>
-    </div>`;
+        <div class="flex items-center gap-3 flex-shrink-0">
+          ${badgeVenda(v)}
+          ${precisaAjuste
+            ? `<span class="bg-amber-500 text-white px-3 py-1 rounded-md text-xs font-semibold">Ajustar agora →</span>`
+            : `<i class="fas fa-chevron-right text-slate-300 text-xs"></i>`}
+        </div>
+      </div>`;
+  }).join("") + `</div>`;
 }
 
-function renderizarAtividade(transf, vendas) {
-  const eventos = [
-    ...transf.map(t => ({ data: t.data_envio, tipo: "transf", item: t })),
-    ...vendas.map(v => ({ data: v.data_envio, tipo: "venda", item: v }))
-  ].sort((a, b) => new Date(b.data) - new Date(a.data)).slice(0, 6);
+function renderizarAtividade(vendas) {
+  const eventos = [];
 
-  if (eventos.length === 0) {
+  vendas.forEach(v => {
+    const rota = `${nomeLoja(v.filial_saida)} → ${nomeLoja(v.filial_destino)}`;
+    eventos.push({
+      data: v.data_envio,
+      autor: v.usuario_nome || nomeLoja(v.loja_id),
+      acao: "abriu pedido avulso",
+      alvo: rota,
+      badge: "Novo pedido",
+      corBadge: "text-indigo-700 bg-indigo-50",
+      onclick: `abrirModalDetalheVenda('${v.id}')`
+    });
+
+    const hist = Array.isArray(v.historico_respostas) ? v.historico_respostas : [];
+    if (hist.length > 0) {
+      hist.forEach(h => {
+        const mapaResp = {
+          aprovado:          { acao: "aprovou o pedido",    badge: "Aprovado",          cor: "text-green-700 bg-green-50" },
+          negado:            { acao: "solicitou ajuste em", badge: "Ajuste solicitado", cor: "text-amber-700 bg-amber-50" },
+          negado_permanente: { acao: "recusou o pedido",    badge: "Recusado",          cor: "text-red-700 bg-red-50" }
+        };
+        const info = mapaResp[h.tipo] || mapaResp.negado;
+        eventos.push({
+          data: h.data,
+          autor: h.por || "Equipe Transferência",
+          acao: info.acao,
+          alvo: rota,
+          badge: info.badge,
+          corBadge: info.cor,
+          onclick: `abrirModalDetalheVenda('${v.id}')`
+        });
+      });
+    } else if (v.data_resposta && v.status !== "pendente") {
+      const isAprov = v.status === "aprovado";
+      const isRecus = v.status === "negado_permanente";
+      eventos.push({
+        data: v.data_resposta,
+        autor: v.respondido_por || "Equipe Transferência",
+        acao: isAprov ? "aprovou o pedido" : isRecus ? "recusou o pedido" : "solicitou ajuste em",
+        alvo: rota,
+        badge: isAprov ? "Aprovado" : isRecus ? "Recusado" : "Ajuste solicitado",
+        corBadge: isAprov ? "text-green-700 bg-green-50" : isRecus ? "text-red-700 bg-red-50" : "text-amber-700 bg-amber-50",
+        onclick: `abrirModalDetalheVenda('${v.id}')`
+      });
+    }
+
+    const ajustes = Array.isArray(v.ajustes) ? v.ajustes : [];
+    ajustes.forEach(a => {
+      eventos.push({
+        data: a.data,
+        autor: a.por || v.usuario_nome || nomeLoja(v.loja_id),
+        acao: "reenviou ajuste em",
+        alvo: rota,
+        badge: "Reenviado",
+        corBadge: "text-blue-700 bg-blue-50",
+        onclick: `abrirModalDetalheVenda('${v.id}')`
+      });
+    });
+  });
+
+  const recentes = eventos
+    .filter(e => e.data)
+    .sort((a, b) => new Date(b.data) - new Date(a.data))
+    .slice(0, 8);
+
+  if (recentes.length === 0) {
     $("atividade-recente").innerHTML =
       '<p class="py-8 text-center text-slate-400 italic text-sm">Nenhuma atividade registrada ainda.</p>';
     return;
   }
 
-  $("atividade-recente").innerHTML = eventos.map(ev => {
-    if (ev.tipo === "transf") {
-      const t = ev.item;
-      const statusTxt =
-        t.status === "pedido" ? "Pedido feito" :
-        t.status === "respondido" ? "Você devolveu a planilha" : "Nova sugestão recebida";
-      const corTexto =
-        t.status === "pedido" ? "text-green-700" :
-        t.status === "respondido" ? "text-sky-700" : "text-amber-700";
-      const corBorda =
-        t.status === "pedido" ? "border-l-green-600" :
-        t.status === "respondido" ? "border-l-sky-500" : "border-l-amber-400";
-      return `
-        <div class="flex justify-between items-center gap-3 py-3 border-b border-slate-100 last:border-0 flex-wrap">
-          <div>
-            <span class="text-sm font-bold text-slate-800">Sugestão de transferência</span>
-            <span class="text-[10px] font-bold text-slate-400 uppercase ml-2">recebida</span>
-            <span class="text-xs text-slate-400 ml-2">${dataHoraBr(t.data_envio)}</span>
-          </div>
-          <span class="text-[11px] font-bold uppercase tracking-wide ${corTexto} border-l-4 ${corBorda} pl-2">${statusTxt}</span>
-        </div>`;
-    }
-    const v = ev.item;
-    const txtStatus =
-      v.status === "aprovado" ? "Aprovado" :
-      v.status === "negado" ? "Negado" :
-      v.status === "negado_permanente" ? "Negado permanente" :
-      v.status === "aguardando_autorizacoes" ? "Aguardando autorizações" :
-      "Aguardando retorno do admin";
-    const corStatus =
-      v.status === "aprovado" ? "text-green-700 border-l-green-600" :
-      v.status === "negado" ? "text-red-600 border-l-red-500" :
-      v.status === "negado_permanente" ? "text-red-800 border-l-red-700" :
-      v.status === "aguardando_autorizacoes" ? "text-amber-700 border-l-amber-400" :
-      "text-indigo-700 border-l-indigo-400";
-    return `
-      <div class="flex justify-between items-center gap-3 py-3 border-b border-slate-100 last:border-0 flex-wrap">
-        <div>
-          <span class="text-sm font-bold text-slate-800">Pedido avulso ${nomeLoja(v.filial_saida)} → ${nomeLoja(v.filial_destino)}</span>
-          <span class="text-[10px] font-bold text-slate-400 uppercase ml-2">enviado</span>
-          <span class="text-xs text-slate-400 ml-2">${dataHoraBr(v.data_envio)}</span>
-        </div>
-        <span class="text-[11px] font-bold uppercase tracking-wide ${corStatus} border-l-4 pl-2">${txtStatus}</span>
-      </div>`;
-  }).join("");
+  $("atividade-recente").innerHTML = `<div class="divide-y divide-slate-100">` + recentes.map(ev => `
+    <div onclick="${ev.onclick}" class="flex justify-between items-center gap-3 py-3 hover:bg-slate-50 px-2 -mx-2 rounded-md cursor-pointer transition-colors">
+      <div class="min-w-0 text-xs text-slate-600 truncate">
+        <strong class="text-slate-900 font-bold">${escapeHtml(ev.autor)}</strong>
+        <span class="text-slate-500"> ${ev.acao} </span>
+        <strong class="text-slate-800 font-semibold">${escapeHtml(ev.alvo)}</strong>
+        <span class="text-slate-400 ml-1.5">· ${dataHoraBr(ev.data)}</span>
+      </div>
+      <span class="text-[10px] font-bold px-2 py-0.5 rounded-full whitespace-nowrap flex-shrink-0 ${ev.corBadge}">
+        ${ev.badge}
+      </span>
+    </div>`).join("") + `</div>`;
 }
 
 /* =========================================================
-   ABA: SUGESTÕES (em breve — código preservado)
+   FILTROS E BADGES PADRONIZADOS
    ========================================================= */
-let filtroStatusSug = "";
+function renderizarFiltros() {
+  if (usuarioAtual?.role === "supervisor") {
+    const opsFiliais = [
+      { valor: "", texto: "Todas as filiais" },
+      ...filiaisDoUsuario().map(f => ({ valor: f.id, texto: nomeLoja(f.id) }))
+    ];
+    preencherDropdown("filtro-filial-loja", opsFiliais, filtroFilialLoja);
+  }
 
-function renderizarFiltrosLoja() {
-  preencherDropdown("filtro-status-sug", [
-    { valor: "", texto: "Todas as situações" },
-    { valor: "sugerido", texto: "Novas (aguardando sua resposta)" },
-    { valor: "respondido", texto: "Respondidas (aguardando pedido)" },
-    { valor: "pedido", texto: "Finalizadas" }
-  ], filtroStatusSug);
   preencherDropdown("filtro-status-venda", [
     { valor: "", texto: "Todas as situações" },
-    { valor: "pendente", texto: "Aguardando retorno do admin" },
-    { valor: "aguardando_autorizacoes", texto: "Aguardando autorizações" },
-    { valor: "aprovado", texto: "Aprovados" },
-    { valor: "negado", texto: "Negados" },
-    { valor: "negado_permanente", texto: "Negados permanentemente" }
+    { valor: "pendente", texto: "Aguardando análise" },
+    { valor: "negado", texto: "Ajuste solicitado" },
+    { valor: "reenviado", texto: "Reenviado pela loja" },
+    { valor: "aprovado", texto: "Aprovado" },
+    { valor: "negado_permanente", texto: "Recusado" }
   ], filtroStatusVenda);
 }
-
-let filtroStatusVenda = "";
 
 document.addEventListener("change", e => {
   const alvo = e.target;
   if (!alvo.id) return;
-  if (alvo.id === "input-filtro-status-sug") {
-    filtroStatusSug = alvo.value;
-    renderizarTransferencias();
-  } else if (alvo.id === "input-filtro-status-venda") {
+
+  if (alvo.id === "input-filtro-status-venda") {
     filtroStatusVenda = alvo.value;
     renderizarVendas();
+  } else if (alvo.id === "input-filtro-filial-loja") {
+    filtroFilialLoja = alvo.value;
+    renderizarVendas();
+  } else if (alvo.id === "input-venda-loja") {
+    atualizarAvisoDiaModal(alvo.value);
+    if (alvo.value) {
+      preencherDropdown(
+        "venda-destino",
+        filiaisAtivas().map(f => ({ valor: f.id, texto: nomeLoja(f.id) })),
+        alvo.value
+      );
+    }
+    verificarBloqueioRota();
+  } else if (alvo.id === "input-venda-saida" || alvo.id === "input-venda-destino") {
+    verificarBloqueioRota();
   }
 });
 
-/* ⬇ Helpers reutilizáveis (badges + blocos do modal de detalhes) */
-function badgeTransfLoja(t) {
-  if (t.status === "pedido")
-    return `<span class="text-[11px] font-bold text-green-700 bg-green-50 border border-green-200 px-2.5 py-1 rounded-sm whitespace-nowrap"><i class="fas fa-check-circle mr-1"></i> Finalizado</span>`;
-  if (t.status === "respondido")
-    return `<span class="text-[11px] font-bold text-sky-700 bg-sky-50 border border-sky-200 px-2.5 py-1 rounded-sm whitespace-nowrap"><i class="fas fa-paper-plane mr-1"></i> Respondida</span>`;
-  return `<span class="text-[11px] font-bold text-amber-700 bg-amber-50 border border-amber-200 px-2.5 py-1 rounded-sm whitespace-nowrap"><i class="fas fa-inbox mr-1"></i> Nova sugestão</span>`;
-}
-
-function badgeVendaLoja(v) {
+function badgeVenda(v) {
   if (v.status === "aprovado")
-    return `<span class="text-[11px] font-bold text-green-700 bg-green-50 border border-green-200 px-2.5 py-1 rounded-sm whitespace-nowrap"><i class="fas fa-check-circle mr-1"></i> Aprovado</span>`;
+    return `<span class="inline-flex items-center gap-1.5 text-[11px] font-semibold text-green-700 bg-green-50 px-2.5 py-1 rounded-full whitespace-nowrap"><span class="w-1.5 h-1.5 rounded-full bg-green-600"></span>Aprovado</span>`;
   if (v.status === "negado_permanente")
-    return `<span class="text-[11px] font-bold text-red-800 bg-red-100 border border-red-300 px-2.5 py-1 rounded-sm whitespace-nowrap"><i class="fas fa-ban mr-1"></i> Negado permanente</span>`;
+    return `<span class="inline-flex items-center gap-1.5 text-[11px] font-semibold text-red-700 bg-red-50 px-2.5 py-1 rounded-full whitespace-nowrap"><span class="w-1.5 h-1.5 rounded-full bg-red-600"></span>Recusado</span>`;
   if (v.status === "negado")
-    return `<span class="text-[11px] font-bold text-red-600 bg-red-50 border border-red-200 px-2.5 py-1 rounded-sm whitespace-nowrap"><i class="fas fa-times-circle mr-1"></i> Negado</span>`;
-  if (v.status === "aguardando_autorizacoes")
-    return `<span class="text-[11px] font-bold text-amber-700 bg-amber-50 border border-amber-200 px-2.5 py-1 rounded-sm whitespace-nowrap"><i class="fas fa-user-shield mr-1"></i> Aguardando autorizações</span>`;
-  return `<span class="text-[11px] font-bold text-indigo-700 bg-indigo-50 border border-indigo-200 px-2.5 py-1 rounded-sm whitespace-nowrap"><i class="fas fa-hourglass-half mr-1"></i> Aguardando retorno</span>`;
+    return `<span class="inline-flex items-center gap-1.5 text-[11px] font-semibold text-amber-700 bg-amber-50 px-2.5 py-1 rounded-full whitespace-nowrap"><span class="w-1.5 h-1.5 rounded-full bg-amber-500"></span>Ajuste solicitado</span>`;
+  if (ehReenviado(v))
+    return `<span class="inline-flex items-center gap-1.5 text-[11px] font-semibold text-blue-700 bg-blue-50 px-2.5 py-1 rounded-full whitespace-nowrap"><span class="w-1.5 h-1.5 rounded-full bg-blue-600"></span>Reenviado pela loja</span>`;
+  return `<span class="inline-flex items-center gap-1.5 text-[11px] font-semibold text-indigo-700 bg-indigo-50 px-2.5 py-1 rounded-full whitespace-nowrap"><span class="w-1.5 h-1.5 rounded-full bg-indigo-600"></span>Aguardando análise</span>`;
 }
 
-function blocoPedidos(pedidos) {
-  return `<div class="rounded-sm border border-green-200 bg-green-50 px-2.5 py-2 flex flex-col gap-0.5">
-    ${pedidos.map(p => `<p class="text-[11px] text-green-800"><strong class="font-mono">${escapeHtml(p.numero)}</strong>${p.obs ? ` <span class="text-green-700">— ${escapeHtml(p.obs)}</span>` : ""}</p>`).join("")}
-  </div>`;
-}
-
-function linhaDetalhe(rotulo, html) {
-  return `<div><span class="text-slate-400 font-bold uppercase text-[9px] tracking-wide block mb-0.5">${rotulo}</span><div class="text-[12px] text-slate-600">${html}</div></div>`;
-}
-function blocoFase(titulo, linhas) {
-  const conteudo = linhas.filter(Boolean).join("");
-  if (!conteudo) return "";
-  return `<div>
-    <span class="text-slate-400 font-bold uppercase text-[9px] tracking-wide block mb-1">${titulo}</span>
-    <div class="border border-slate-200 bg-slate-50/60 rounded-sm px-3 py-2 flex flex-col gap-1">${conteudo}</div>
-  </div>`;
-}
-
-let detalheAbertoId = null;
-let detalheAbertoTipo = null; // "transf" | "venda"
-
-function fecharModalDetalhe() {
-  $("modal-detalhe").classList.add("hidden");
-  detalheAbertoId = null;
-  detalheAbertoTipo = null;
-}
-
-/* ⬅ Re-renderiza o modal de detalhes que está aberto (ex.: após baixar/responder) */
-function atualizarModalDetalhe() {
-  if (!detalheAbertoId) return;
-  if (detalheAbertoTipo === "transf") abrirModalDetalheTransfLoja(detalheAbertoId);
-  else abrirModalDetalheVendaLoja(detalheAbertoId);
-}
-
-function renderizarTransferencias() {
-  const container = $("lista-transferencias");
-  if (!container) return;
-  let lista = Object.values(transferenciasCache)
-    .sort((a, b) => new Date(b.data_envio) - new Date(a.data_envio));
-  if (filtroStatusSug) lista = lista.filter(t => t.status === filtroStatusSug);
-
-  if (lista.length === 0) {
-    container.innerHTML = `<p class="py-8 text-center text-slate-400 italic text-sm">${filtroStatusSug ? "Nenhuma sugestão nesta situação." : "Nenhuma sugestão recebida no momento."}</p>`;
-    return;
-  }
-
-  container.innerHTML = lista.map(t => {
-    const resumo = [
-      `enviada ${dataHoraBr(t.data_envio)}`,
-      t.resposta_data ? `· devolvida ${dataHoraBr(t.resposta_data)}` : ""
-    ].join(" ");
-    const corBorda =
-      t.status === "pedido" ? "border-l-green-600" :
-      t.status === "respondido" ? "border-l-sky-500" : "border-l-amber-400";
-
-    return `
-      <div class="bg-white border border-slate-200 border-l-4 ${corBorda} rounded-sm p-3.5 transition-colors hover:bg-slate-50">
-        <div class="flex justify-between items-center gap-2 flex-wrap">
-          <div class="flex items-baseline gap-2 flex-wrap min-w-0">
-            <span class="font-bold text-sm text-slate-800">Sugestão</span>
-            <span class="text-[11px] text-slate-400">${resumo}</span>
-          </div>
-          <div class="flex items-center gap-2 flex-shrink-0">
-            ${badgeTransfLoja(t)}
-            <button onclick="abrirModalDetalheTransfLoja('${t.id}')" class="border border-slate-300 text-slate-600 hover:bg-slate-100 hover:text-blue-700 px-3 py-1.5 rounded-sm text-[11px] font-bold uppercase tracking-wide transition-colors whitespace-nowrap">
-              <i class="fas fa-search mr-1"></i> Ver detalhes
-            </button>
-          </div>
-        </div>
-      </div>`;
-  }).join("");
-}
-
-/* ⬇ Modal de detalhes da sugestão (loja) */
-function abrirModalDetalheTransfLoja(id) {
-  const t = transferenciasCache[id];
-  if (!t) return;
-  detalheAbertoId = id;
-  detalheAbertoTipo = "transf";
-  const pedidosT = Array.isArray(t.pedidos) ? t.pedidos : [];
-
-  let rodape = "";
-  let acoes = "";
-  if (t.status === "sugerido") {
-    acoes = t.baixado_pela_loja
-      ? `<button onclick="baixarTransfPorId('${t.id}', 'sugestao')" class="border border-slate-300 text-slate-600 hover:bg-slate-100 px-4 py-2 rounded-sm text-xs font-bold uppercase tracking-wide transition-colors whitespace-nowrap"><i class="fas fa-download mr-1"></i> Baixar novamente</button>
-         <button onclick="abrirModalResposta('${t.id}')" class="bg-blue-700 hover:bg-blue-800 text-white px-4 py-2 rounded-sm text-xs font-bold uppercase tracking-wide transition-colors whitespace-nowrap"><i class="fas fa-paper-plane mr-1"></i> Enviar planilha respondida</button>`
-      : `<button onclick="baixarTransfPorId('${t.id}', 'sugestao')" class="bg-blue-700 hover:bg-blue-800 text-white px-4 py-2 rounded-sm text-xs font-bold uppercase tracking-wide transition-colors whitespace-nowrap"><i class="fas fa-download mr-1"></i> 1º Baixar planilha enviada</button>
-         <button disabled class="bg-slate-200 text-slate-400 px-4 py-2 rounded-sm text-xs font-bold uppercase tracking-wide cursor-not-allowed whitespace-nowrap">Enviar resposta</button>
-         <span class="text-[10px] font-bold text-amber-700 bg-amber-50 border border-amber-200 px-2 py-1.5 rounded-sm mr-auto uppercase"><i class="fas fa-lock mr-1"></i> Envio liberado após o download</span>`;
-  }
-  if (t.status === "respondido") {
-    acoes = `<span class="text-[10px] font-bold text-sky-700 bg-sky-50 border border-sky-200 px-2 py-1.5 rounded-sm mr-auto uppercase"><i class="fas fa-hourglass-half mr-1"></i> Aguardando o admin registrar o pedido</span>`;
-  }
-  if (t.status === "pedido") {
-    rodape = `<p class="text-[11px] text-slate-500"><strong class="text-green-700">Concluído em:</strong> ${dataHoraBr(t.data_pedido)} &nbsp;·&nbsp; <strong>por:</strong> ${escapeHtml(t.pedido_por || "Admin")}</p>`;
-  }
-
-  $("modal-detalhe-conteudo").innerHTML = `
-    <h2 class="text-lg font-bold text-slate-800 mb-1">Sugestão de transferência</h2>
-    <div class="flex items-center gap-2 mb-3 flex-wrap">${badgeTransfLoja(t)}</div>
-    <div class="flex flex-col gap-3">
-      ${blocoFase("Sugestão enviada", [
-        `<p class="text-[11px] text-slate-500"><i class="fas fa-paperclip text-slate-300 mr-1"></i><a href="#" onclick="event.preventDefault(); baixarTransfPorId('${t.id}', 'sugestao')" class="text-blue-700 font-bold">${escapeHtml(t.arquivo_nome)}</a> <span class="text-slate-400">· ${dataHoraBr(t.data_envio)} por ${escapeHtml(t.enviado_por || "Admin")}</span></p>`,
-        t.obs_sugestao ? `<p class="text-[11px] text-slate-500"><i class="fas fa-comment-dots text-blue-300 mr-1"></i>${escapeHtml(t.obs_sugestao)}</p>` : ""
-      ])}
-      ${blocoFase("Sugestão ajustada", [
-        t.resposta_arquivo_nome
-          ? `<p class="text-[11px] text-slate-500"><i class="fas fa-paperclip text-slate-300 mr-1"></i><a href="#" onclick="event.preventDefault(); baixarTransfPorId('${t.id}', 'resposta')" class="text-blue-700 font-bold">${escapeHtml(t.resposta_arquivo_nome)}</a> <span class="text-slate-400">· ${dataHoraBr(t.resposta_data)} por ${escapeHtml(t.respondido_por || "você")}</span></p>`
-          : `<p class="text-[11px] text-slate-400 italic">Ainda não devolvida</p>`,
-        t.resposta_obs ? `<p class="text-[11px] text-slate-500"><i class="fas fa-comment-dots text-sky-400 mr-1"></i>${escapeHtml(t.resposta_obs)}</p>` : ""
-      ])}
-      ${pedidosT.length ? `<div><span class="text-slate-400 font-bold uppercase text-[9px] tracking-wide block mb-1">Pedidos registrados</span>${blocoPedidos(pedidosT)}</div>` : ""}
-      ${rodape}
-    </div>
-    ${acoes ? `<div class="flex justify-end items-center gap-2 pt-4 flex-wrap">${acoes}</div>` : ""}`;
-  $("modal-detalhe").classList.remove("hidden");
-}
-
-async function baixarTransfPorId(id, tipo) {
-  const t = transferenciasCache[id];
-  if (!t) return;
-  if (tipo === "sugestao" && t.arquivo_conteudo) {
-    baixarArquivo(t.arquivo_nome, t.arquivo_conteudo);
-    if (!t.baixado_pela_loja) {
-      const { error } = await supabase.from("sugestoes")
-        .update({ baixado_pela_loja: true })
-        .eq("id", id);
-      if (!error) {
-        t.baixado_pela_loja = true;
-        renderizarTransferencias();
-        atualizarModalDetalhe();
-        mostrarToast("Planilha baixada! Agora você pode enviar sua resposta.");
-      }
-    }
-  }
-  if (tipo === "resposta" && t.resposta_arquivo_conteudo) {
-    baixarArquivo(t.resposta_arquivo_nome, t.resposta_arquivo_conteudo);
-  }
-}
-
-/* ----- Modal: enviar planilha respondida ----- */
-function abrirModalResposta(id) {
-  const t = transferenciasCache[id];
-  if (!t) return;
-  if (!t.baixado_pela_loja) {
-    mostrarToast("Você precisa baixar a planilha enviada antes de responder.");
-    return;
-  }
-  transferenciaEmEdicao = id;
-  $("modal-resposta-info").innerText =
-    `Você já baixou "${t.arquivo_nome}". Faça as alterações e envie a planilha de volta.`;
-  $("resposta-arquivo").value = "";
-  $("resposta-obs").value = "";
-  $("msg-modal-resposta").classList.add("hidden");
-  $("modal-resposta").classList.remove("hidden");
-}
-
-function fecharModalResposta() {
-  $("modal-resposta").classList.add("hidden");
-  transferenciaEmEdicao = null;
-}
-
-async function confirmarResposta() {
-  const btn = $("btn-confirmar-resposta");
-  btn.disabled = true;
-  btn.innerText = "Enviando...";
-  const idRespondida = transferenciaEmEdicao;
-  try {
-    const arquivo = await lerArquivo($("resposta-arquivo"));
-    const t = transferenciasCache[transferenciaEmEdicao];
-    if (!t) throw new Error("Sugestão não encontrada.");
-    if (!t.baixado_pela_loja) throw new Error("Você precisa baixar a planilha enviada antes de responder.");
-
-    const { error } = await supabase.from("sugestoes").update({
-      resposta_arquivo_nome: arquivo.nome,
-      resposta_arquivo_conteudo: arquivo.conteudo,
-      resposta_obs: $("resposta-obs").value.trim() || null,
-      respondido_por: usuarioAtual.nome,
-      resposta_data: new Date().toISOString(),
-      status: "respondido"
-    }).eq("id", transferenciaEmEdicao);
-    if (error) throw error;
-
-    await carregarTransferencias();
-    fecharModalResposta();
-    renderizarInicio();
-    renderizarTransferencias();
-    detalheAbertoId = idRespondida;
-    detalheAbertoTipo = "transf";
-    atualizarModalDetalhe();
-    mostrarToast("Planilha respondida enviada ao admin.");
-  } catch (err) {
-    $("msg-modal-resposta").innerText = err.message;
-    $("msg-modal-resposta").classList.remove("hidden");
-  } finally {
-    btn.disabled = false;
-    btn.innerText = "Enviar planilha";
-  }
+function resumirItensInline(itens) {
+  if (!Array.isArray(itens) || itens.length === 0) return "";
+  const primeiro = itens[0];
+  const base = `SKU ${escapeHtml(primeiro.sku)} (${escapeHtml(primeiro.qtd)} un.)${primeiro.pv ? ` · PV ${escapeHtml(primeiro.pv)}` : ""}`;
+  return itens.length > 1 ? `${base} +${itens.length - 1}` : base;
 }
 
 /* =========================================================
-   ABA: PEDIDOS AVULSOS
+   MODAL: NOVO PEDIDO AVULSO (Aberto 24/7 + Itens + Regras)
    ========================================================= */
-function renderizarDropdownsVenda() {
-  preencherDropdown(
-    "venda-saida",
-    filiais.map(f => ({ valor: f.id, texto: `${f.id} - ${f.nome}` })),   // ⬅ "código - nome"
-    usuarioAtual?.filial || null,
-    "— Selecione —"
-  );
-  preencherDropdown(
-    "venda-destino",
-    filiais.map(f => ({ valor: f.id, texto: `${f.id} - ${f.nome}` })),   // ⬅ "código - nome"
-    "",
-    "— Selecione —"
-  );
-}
+function atualizarAvisoDiaModal(filialId) {
+  const box = $("aviso-dia-modal");
+  if (!box) return;
+  const diaInfo = filialId ? diaAtendimentoFilial(filialId) : null;
 
-/* ⬇ Dia liberado para pedido avulso */
-function proximoDiaInfo() {
-  if (!diaLiberado) return null;
-  const alvo = parseInt(diaLiberado);
-  const hoje = new Date();
-  const diff = (alvo - hoje.getDay() + 7) % 7;
-  const prox = new Date(hoje); prox.setDate(hoje.getDate() + diff);
-  return {
-    hoje: diff === 0,
-    label: DIAS_SEMANA.find(d => d.n === alvo)?.label || "",
-    dataTxt: prox.toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit" })
-  };
-}
-
-function renderizarDiaAvulso() {
-  const card = $("card-dia-avulso");
-  const btn = $("btn-novo-avulso");
-  const info = proximoDiaInfo();
-  if (card) {
-    if (!info) {
-      card.classList.add("hidden");
-    } else {
-      card.classList.remove("hidden");
-      card.innerHTML = info.hoje
-        ? `<div class="flex items-center gap-3"><div class="w-10 h-10 rounded bg-green-100 text-green-700 flex items-center justify-center flex-shrink-0"><i class="fas fa-calendar-check"></i></div><div><p class="text-sm font-bold text-slate-800">Hoje é dia de pedido avulso!</p><p class="text-xs text-slate-400">Você pode registrar seus pedidos avulsos hoje.</p></div></div>`
-        : `<div class="flex items-center gap-3"><div class="w-10 h-10 rounded bg-blue-100 text-blue-700 flex items-center justify-center flex-shrink-0"><i class="fas fa-calendar-day"></i></div><div><p class="text-sm font-bold text-slate-800">Próximo dia para pedido avulso: <span class="text-blue-700">${info.label}, ${info.dataTxt}</span></p><p class="text-xs text-slate-400">Organize-se e deixe as evidências prontas com antecedência.</p></div></div>`;
-    }
-  }
-  if (btn) {
-    const liberado = !info || info.hoje;
-    btn.disabled = !liberado;
-    btn.classList.toggle("opacity-40", !liberado);
-    btn.classList.toggle("cursor-not-allowed", !liberado);
-  }
-}
-
-/* ⬇ Evidências gerenciadas (adicionar/remover antes do envio) */
-const evidenciasSelecionadas = { venda: [], ajuste: [] };
-
-function adicionarEvidencia(input, listaId, chave) {
-  const arq = input.files[0];
-  if (!arq) return;
-  if (arq.size > LIMITE_ARQUIVO) { mostrarToast(`"${arq.name}" é muito grande (máx. 500 KB).`); input.value = ""; return; }
-  if (evidenciasSelecionadas[chave].some(e => e.nome === arq.name)) { mostrarToast("Esse arquivo já foi adicionado."); input.value = ""; return; }
-  evidenciasSelecionadas[chave].push({ nome: arq.name, arquivo: arq });
-  input.value = "";
-  renderizarEvidenciasSelecionadas(listaId, chave);
-}
-
-function removerEvidencia(listaId, chave, nome) {
-  evidenciasSelecionadas[chave] = evidenciasSelecionadas[chave].filter(e => e.nome !== nome);
-  renderizarEvidenciasSelecionadas(listaId, chave);
-}
-
-function renderizarEvidenciasSelecionadas(listaId, chave) {
-  const lista = $(listaId);
-  if (!lista) return;
-  const itens = evidenciasSelecionadas[chave];
-  lista.innerHTML = itens.length ? itens.map(e => `
-    <div class="flex items-center justify-between gap-2 border border-slate-200 bg-slate-50 rounded-sm px-2.5 py-1.5">
-      <span class="text-[11px] font-bold text-slate-600 truncate"><i class="fas fa-paperclip text-slate-300 mr-1"></i>${escapeHtml(e.nome)}</span>
-      <button type="button" onclick="removerEvidencia('${listaId}', '${chave}', '${escapeHtml(e.nome)}')" class="text-slate-300 hover:text-red-500 transition-colors leading-none text-lg" title="Remover">&times;</button>
-    </div>`).join("") : "";
-}
-
-/* ⬇ Modal de aviso de regra de bloqueio (central, com OK CIENTE) */
-function abrirModalAvisoRegra(msg) {
-  $("aviso-regra-texto").innerText = msg;
-  $("modal-aviso-regra").classList.remove("hidden");
-}
-function fecharModalAvisoRegra() {
-  $("modal-aviso-regra").classList.add("hidden");
-}
-
-/* ⬇ Modal Novo Pedido Avulso */
-function abrirModalPedidoAvulso() {
-  const info = proximoDiaInfo();
-  if (info && !info.hoje) {
-    mostrarToast(`Hoje não é dia de pedido avulso. Próximo: ${info.label} (${info.dataTxt}).`);
+  if (!diaInfo) {
+    box.innerHTML = `
+      <div class="bg-blue-50 border border-blue-200 rounded-md px-3.5 py-2.5 text-xs text-blue-900 flex items-center gap-2">
+        <i class="fas fa-info-circle text-blue-600"></i>
+        <span>Seu pedido será enviado agora e respondido pela equipe de transferências no <strong>dia de atendimento da filial</strong>.</span>
+      </div>`;
     return;
   }
+
+  box.innerHTML = `
+    <div class="${diaInfo.ehHoje ? "bg-emerald-50 border-emerald-200 text-emerald-900" : "bg-blue-50 border-blue-200 text-blue-900"} border rounded-md px-3.5 py-2.5 text-xs flex items-center gap-2">
+      <i class="fas ${diaInfo.ehHoje ? "fa-calendar-check text-emerald-600" : "fa-calendar-day text-blue-600"}"></i>
+      <span>Você pode registrar este pedido agora. Ele será respondido no dia de atendimento da filial: <strong>${diaInfo.label}</strong>${diaInfo.ehHoje ? " (<strong>hoje</strong>)" : ""}.</span>
+    </div>`;
+}
+
+function adicionarLinhaItemVenda(sku = "", qtd = "", pv = "") {
+  const container = $("venda-itens-linhas");
+  if (!container) return;
+  const linha = document.createElement("div");
+  linha.className = "grid grid-cols-[1.4fr_0.7fr_1fr_auto] gap-2 items-center";
+  linha.innerHTML = `
+    <input type="text" placeholder="SKU / Código *" value="${escapeHtml(sku)}" required
+           class="item-sku bg-white border border-slate-300 rounded-md p-2 text-xs font-mono font-bold text-slate-800 outline-none focus:border-blue-500">
+    <input type="number" min="1" placeholder="Qtd *" value="${escapeHtml(qtd)}" required
+           class="item-qtd bg-white border border-slate-300 rounded-md p-2 text-xs font-bold text-slate-800 outline-none focus:border-blue-500">
+    <input type="text" placeholder="PV da venda (opcional)" value="${escapeHtml(pv)}"
+           class="item-pv bg-white border border-slate-300 rounded-md p-2 text-xs font-mono text-slate-700 outline-none focus:border-blue-500">
+    <button type="button" onclick="removerLinhaItemVenda(this)" title="Remover item"
+            class="text-slate-400 hover:text-red-500 text-base leading-none px-1 transition-colors">&times;</button>`;
+  container.appendChild(linha);
+}
+
+function removerLinhaItemVenda(btn) {
+  const container = $("venda-itens-linhas");
+  if (container.children.length <= 1) {
+    mostrarToast("O pedido precisa ter pelo menos 1 item.");
+    return;
+  }
+  btn.closest("div").remove();
+}
+
+function verificarBloqueioRota() {
+  const saida = $("input-venda-saida")?.value;
+  const destino = $("input-venda-destino")?.value;
+  const aviso = $("aviso-bloqueio");
+  const btn = $("btn-enviar-venda");
+  if (!aviso || !btn) return false;
+
+  if (!saida || !destino) {
+    aviso.classList.add("hidden");
+    btn.disabled = false;
+    return false;
+  }
+
+  if (saida === destino) {
+    $("texto-aviso-bloqueio").innerHTML = "A filial de saída e a filial de destino não podem ser iguais.";
+    aviso.classList.remove("hidden");
+    btn.disabled = true;
+    return true;
+  }
+
+  const regra = regrasCache.find(r => r.filial_saida === saida && r.filial_destino === destino);
+  if (regra) {
+    $("texto-aviso-bloqueio").innerHTML = `Transferência bloqueada entre <strong>${nomeLoja(saida)}</strong> e <strong>${nomeLoja(destino)}</strong>.${regra.motivo ? ` Motivo: ${escapeHtml(regra.motivo)}` : ""}`;
+    aviso.classList.remove("hidden");
+    btn.disabled = true;
+    return true;
+  }
+
+  aviso.classList.add("hidden");
+  btn.disabled = false;
+  return false;
+}
+
+function abrirModalNovoPedido() {
   $("form-venda").reset();
   evidenciasSelecionadas.venda = [];
-  renderizarEvidenciasSelecionadas("lista-evidencias-venda", "venda");
-  renderizarDropdownsVenda();
-  renderizarAvisoDiaResposta();
+  renderizarChipsEvidencias("venda");
+  $("msg-form-venda").classList.add("hidden");
+  $("aviso-bloqueio").classList.add("hidden");
+  $("btn-enviar-venda").disabled = false;
+
+  const ativas = filiaisAtivas();
+  const opsTodas = ativas.map(f => ({ valor: f.id, texto: nomeLoja(f.id) }));
+
+  if (usuarioAtual.role === "supervisor") {
+    $("bloco-filial-solicitante").classList.remove("hidden");
+    const minhas = filiaisDoUsuario().map(f => ({ valor: f.id, texto: nomeLoja(f.id) }));
+    const padrao = usuarioAtual.filial || (minhas[0]?.valor || "");
+    preencherDropdown("venda-loja", minhas, padrao, "— Selecione a filial —");
+    preencherDropdown("venda-destino", opsTodas, padrao, "— Selecione o destino —");
+    atualizarAvisoDiaModal(padrao);
+  } else {
+    $("bloco-filial-solicitante").classList.add("hidden");
+    $("input-venda-loja").value = usuarioAtual.filial;
+    preencherDropdown("venda-destino", opsTodas, usuarioAtual.filial, "— Selecione o destino —");
+    atualizarAvisoDiaModal(usuarioAtual.filial);
+  }
+
+  preencherDropdown("venda-saida", opsTodas, "", "— Selecione a saída —");
+
+  $("venda-itens-linhas").innerHTML = "";
+  adicionarLinhaItemVenda();
+
   $("modal-pedido-avulso").classList.remove("hidden");
 }
 
-/* ⬅ Aviso: o pedido será respondido no dia da filial do vendedor */
-function renderizarAvisoDiaResposta() {
-  const aviso = $("aviso-dia-resposta");
-  if (!aviso || !usuarioAtual) return;
-  const f = filiais.find(x => x.id === usuarioAtual.filial);
-  const diaLabel = f && f.dia_semana !== null && f.dia_semana !== undefined
-    ? DIAS_SEMANA.find(d => d.n === f.dia_semana)?.label
-    : null;
-  aviso.classList.remove("hidden");
-  aviso.innerHTML = diaLabel
-    ? `<div class="flex items-center gap-3 bg-blue-50 border border-blue-200 rounded-sm px-3 py-2.5">
-         <div class="w-8 h-8 rounded bg-blue-100 text-blue-700 flex items-center justify-center flex-shrink-0"><i class="fas fa-calendar-day"></i></div>
-         <p class="text-xs text-blue-800"><strong>Este pedido será respondido no dia da sua filial:</strong> todo(a) <strong>${diaLabel}</strong>.</p>
-       </div>`
-    : `<div class="flex items-center gap-3 bg-amber-50 border border-amber-200 rounded-sm px-3 py-2.5">
-         <div class="w-8 h-8 rounded bg-amber-100 text-amber-700 flex items-center justify-center flex-shrink-0"><i class="fas fa-exclamation-circle"></i></div>
-         <p class="text-xs text-amber-800">Seu pedido será respondido no dia da sua filial. <strong>O dia ainda não foi definido</strong> — fale com o administrador.</p>
-       </div>`;
-}
-
-function fecharModalPedidoAvulso() {
+function fecharModalNovoPedido() {
   $("modal-pedido-avulso").classList.add("hidden");
 }
 
 $("form-venda").addEventListener("submit", async e => {
   e.preventDefault();
+  const msg = $("msg-form-venda");
+  msg.classList.add("hidden");
+
+  const lojaId = usuarioAtual.role === "supervisor"
+    ? $("input-venda-loja").value
+    : usuarioAtual.filial;
   const saida = $("input-venda-saida").value;
   const destino = $("input-venda-destino").value;
+  const obs = $("venda-obs").value.trim();
 
-  if (!saida) { mostrarToast("Selecione a filial de saída."); return; }
-  if (!destino) { mostrarToast("Selecione a filial de destino."); return; }
-  if (saida === destino) { mostrarToast("Filial de saída e destino não podem ser iguais."); return; }
+  if (!lojaId) {
+    msg.innerText = "Selecione a filial solicitante.";
+    msg.classList.remove("hidden");
+    return;
+  }
+  if (!saida || !destino) {
+    msg.innerText = "Selecione a filial de saída e a filial de destino.";
+    msg.classList.remove("hidden");
+    return;
+  }
+  if (verificarBloqueioRota()) return;
 
-  // ⬅ Dia liberado para pedidos avulsos
-  const info = proximoDiaInfo();
-  if (info && !info.hoje) {
-    mostrarToast(`Hoje não é dia de pedido avulso. Próximo: ${info.label} (${info.dataTxt}).`);
+  const linhasItens = [...document.querySelectorAll("#venda-itens-linhas > div")];
+  const itens = linhasItens.map(l => ({
+    sku: l.querySelector(".item-sku").value.trim().toUpperCase(),
+    qtd: parseInt(l.querySelector(".item-qtd").value, 10) || 0,
+    pv: l.querySelector(".item-pv").value.trim()
+  })).filter(it => it.sku && it.qtd > 0);
+
+  if (itens.length === 0) {
+    msg.innerText = "Informe ao menos 1 item com SKU e quantidade válida.";
+    msg.classList.remove("hidden");
+    return;
+  }
+  if (!obs) {
+    msg.innerText = "Preencha a observação do pedido.";
+    msg.classList.remove("hidden");
     return;
   }
 
-  // ⬅ Regras de bloqueio de transferência — aviso central com OK CIENTE
-  const regra = regrasCache.find(r => r.filial_saida === saida && r.filial_destino === destino);
-  if (regra) {
-    abrirModalAvisoRegra(`Não pode ocorrer transferências entre essas filiais${regra.motivo ? ": " + regra.motivo : ""}.`);
-    return;
-  }
+  const btn = $("btn-enviar-venda");
+  btn.disabled = true;
+  btn.innerText = "Enviando...";
 
   try {
-    // ⬅ Múltiplas evidências (lista gerenciada: adicionar/remover)
-    const selecionadas = evidenciasSelecionadas.venda;
-    if (!selecionadas.length) { mostrarToast("Adicione pelo menos uma evidência."); return; }
     const evidencias = [];
-    for (const sel of selecionadas) {
-      const conteudo = await lerArquivoBruto(sel.arquivo);
+    for (const sel of evidenciasSelecionadas.venda) {
+      const conteudo = await processarArquivoEvidencia(sel.arquivo);
       evidencias.push({ nome: sel.nome, conteudo });
     }
+
     const { error } = await supabase.from("vendas_casadas").insert([{
-      loja_id: usuarioAtual.filial,
+      loja_id: lojaId,
       usuario_id: usuarioAtual.id,
       usuario_nome: usuarioAtual.nome,
       filial_saida: saida,
       filial_destino: destino,
-      arquivo_nome: evidencias[0].nome,
-      arquivo_conteudo: evidencias[0].conteudo,
+      itens,
+      obs,
       evidencias,
-      obs: $("venda-obs").value.trim() || null,
       status: "pendente",
-      pedidos: []
+      historico_respostas: [],
+      ajustes: []
     }]);
     if (error) throw error;
 
-    $("form-venda").reset();
-    fecharModalPedidoAvulso();
-    renderizarDropdownsVenda();
-    await carregarVendasSupabase();
-    renderizarVendas();
+    fecharModalNovoPedido();
+    await carregarVendasLoja();
     renderizarInicio();
-    mostrarToast("Pedido avulso enviado ao admin!");
+    renderizarVendas();
+    mostrarToast("Pedido avulso enviado com sucesso!");
   } catch (err) {
-    mostrarToast("Erro ao enviar: " + err.message);
+    msg.innerText = err.message;
+    msg.classList.remove("hidden");
+  } finally {
+    btn.disabled = false;
+    btn.innerHTML = '<i class="fas fa-paper-plane mr-2"></i> Enviar pedido avulso';
   }
 });
 
-/* ---------- Pedidos avulsos — 100% Supabase ---------- */
-let minhasAutorizacoes = [];
-
-async function carregarVendasSupabase() {
-  if (!usuarioAtual) return;
-  // ⬅ Vendedor vê SÓ os próprios pedidos · gestor/supervisor veem todos da filial
-  let query = supabase.from("vendas_casadas").select("*")
-    .order("data_envio", { ascending: false });
-  query = ehGestor()
-    ? query.eq("loja_id", usuarioAtual.filial)
-    : query.eq("usuario_id", usuarioAtual.id);
-  const { data: vendas } = await query;
-  vendasCache = {};
-  (vendas || []).forEach(v => { vendasCache[v.id] = v; });
-  window.vendasCache = vendasCache;
-
-  // Autorizações pendentes comigo — SÓ gestor/supervisor veem/decidem
-  const cardAut = $("card-autorizacoes");
-  if (!ehGestor()) {
-    minhasAutorizacoes = [];
-    if (cardAut) cardAut.classList.add("hidden");
-  } else {
-    if (cardAut) cardAut.classList.remove("hidden");
-    const { data: auts } = await supabase
-      .from("autorizacoes_venda")
-      .select("*, vendas_casadas(*)")
-      .eq("usuario_id", usuarioAtual.id)
-      .eq("status", "pendente");
-    minhasAutorizacoes = auts || [];
-  }
-  renderizarAutorizacoesPendentes();
-}
-
-function renderizarAutorizacoesPendentes() {
-  const container = $("lista-autorizacoes");
-  if (!container) return;
-
-  if (minhasAutorizacoes.length === 0) {
-    container.innerHTML = '<p class="py-6 text-center text-slate-400 italic text-sm">Nenhuma autorização pendente com você.</p>';
-    return;
-  }
-
-  container.innerHTML = minhasAutorizacoes.map(a => {
-    const v = a.vendas_casadas;
-    if (!v) return "";
-    return `
-      <div class="bg-amber-50 border border-amber-200 border-l-4 border-l-amber-400 rounded-sm p-3.5 transition-colors hover:bg-amber-100/40">
-        <div class="flex justify-between items-start gap-2 flex-wrap">
-          <span class="text-sm font-bold text-slate-800">Pedido avulso ${nomeLoja(v.filial_saida)} → ${nomeLoja(v.filial_destino)}</span>
-          <span class="text-[10px] font-bold text-amber-700 bg-white border border-amber-300 px-2 py-0.5 rounded-sm whitespace-nowrap"><i class="fas fa-user-shield mr-1"></i> Aguardando seu OK</span>
-        </div>
-        <p class="text-[11px] text-slate-500 mt-1">Solicitada por <strong>${escapeHtml(v.usuario_nome || nomeLoja(v.loja_id))}</strong> · ${dataHoraBr(v.data_envio)}${a.exigido_por ? ` · exigida por ${escapeHtml(a.exigido_por)}` : ""}</p>
-        <div class="flex justify-end mt-2">
-          <button onclick="abrirModalAutorizacao('${a.id}')" class="bg-amber-600 hover:bg-amber-700 text-white px-3.5 py-1.5 rounded-sm text-[11px] font-bold uppercase tracking-wide transition-colors whitespace-nowrap">
-            <i class="fas fa-search mr-1"></i> Ver detalhes e decidir
-          </button>
-        </div>
-      </div>`;
-  }).join("");
-}
-
 /* =========================================================
-   MODAL: DETALHES DA AUTORIZAÇÃO (ver tudo + autorizar/recusar)
+   CARD UNIFICADO DE CONVERSA + RESPOSTA DE AJUSTE
    ========================================================= */
-let authModalCtx = null;
+function fecharModalDetalhe() {
+  $("modal-detalhe").classList.add("hidden");
+  ajusteVendaId = null;
+  evidenciasSelecionadas.ajuste = [];
+}
 
-async function abrirModalAutorizacao(autId) {
-  const a = minhasAutorizacoes.find(x => x.id === autId);
-  if (!a || !a.vendas_casadas) return;
-  const v = a.vendas_casadas;
-  authModalCtx = { autId, vendaId: v.id };
-
-  const { data: todas } = await supabase.from("autorizacoes_venda")
-    .select("*").eq("venda_id", v.id);
-
-  $("autorizacao-detalhes").innerHTML = `
-    <div class="flex items-center gap-2 text-xs font-bold text-slate-600 flex-wrap">
-      <span class="bg-slate-100 border border-slate-200 px-2 py-1 rounded-sm"><i class="fas fa-arrow-up mr-1"></i>Saída: ${nomeLoja(v.filial_saida)}</span>
-      <i class="fas fa-arrow-right text-slate-300"></i>
-      <span class="bg-slate-100 border border-slate-200 px-2 py-1 rounded-sm"><i class="fas fa-arrow-down mr-1"></i>Destino: ${nomeLoja(v.filial_destino)}</span>
-    </div>
-    <div class="text-xs bg-slate-50 border border-slate-200 rounded-sm p-3 flex flex-col gap-1.5">
-      <span><strong class="text-slate-500 uppercase text-[9px] tracking-wide">Solicitante:</strong> ${escapeHtml(v.usuario_nome || nomeLoja(v.loja_id))} (filial ${escapeHtml(v.loja_id)})</span>
-      <span><strong class="text-slate-500 uppercase text-[9px] tracking-wide">Enviado em:</strong> ${dataHoraBr(v.data_envio)}</span>
-      <span><strong class="text-slate-500 uppercase text-[9px] tracking-wide">Evidências:</strong> ${(Array.isArray(v.evidencias) && v.evidencias.length ? v.evidencias : (v.arquivo_nome ? [{ nome: v.arquivo_nome }] : [])).map((ev, i) => `<a href="#" onclick="event.preventDefault(); baixarEvidenciaVenda('${v.id}', ${i})" class="text-blue-700 font-bold">${escapeHtml(ev.nome)}</a>`).join(" · ") || "—"}</span>
-      ${a.exigido_por ? `<span><strong class="text-slate-500 uppercase text-[9px] tracking-wide">Autorização exigida por:</strong> ${escapeHtml(a.exigido_por)} (admin)</span>` : ""}
-      ${v.obs ? `<span><strong class="text-slate-500 uppercase text-[9px] tracking-wide">Obs. do solicitante:</strong> ${escapeHtml(v.obs)}</span>` : ""}
+function renderizarTabelaItens(itens) {
+  if (!Array.isArray(itens) || itens.length === 0) return "";
+  return `
+    <div class="mb-5 border border-slate-200 rounded-md overflow-hidden">
+      <div class="bg-slate-50 px-3 py-1.5 border-b border-slate-200 flex items-center justify-between">
+        <span class="text-[10px] font-extrabold uppercase tracking-wide text-slate-500">
+          <i class="fas fa-barcode mr-1 text-slate-400"></i> Itens solicitados (${itens.length})
+        </span>
+      </div>
+      <div class="overflow-x-auto">
+        <table class="w-full text-left border-collapse text-xs">
+          <thead>
+            <tr class="border-b border-slate-100 text-[10px] font-bold uppercase text-slate-400 bg-white">
+              <th class="py-1.5 px-3">SKU / Produto</th>
+              <th class="py-1.5 px-3 w-20">Qtd</th>
+              <th class="py-1.5 px-3 w-32">PV da Venda</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-slate-100 bg-white">
+            ${itens.map(it => `
+              <tr>
+                <td class="py-2 px-3 font-mono font-bold text-slate-800">${escapeHtml(it.sku || "—")}</td>
+                <td class="py-2 px-3 font-bold text-slate-700">${escapeHtml(it.qtd || "—")}</td>
+                <td class="py-2 px-3 font-mono text-slate-600">${it.pv ? escapeHtml(it.pv) : '<span class="text-slate-300 font-sans italic">Não informado</span>'}</td>
+              </tr>`).join("")}
+          </tbody>
+        </table>
+      </div>
     </div>`;
-
-  const statusAut = (x) => {
-    if (x.status === "aprovado") return `<span class="text-green-700 font-bold"><i class="fas fa-check-circle mr-1"></i>${escapeHtml(x.usuario_nome)} — autorizou${x.data_resposta ? " em " + dataHoraBr(x.data_resposta) : ""}</span>`;
-    if (x.status === "recusado") return `<span class="text-red-600 font-bold"><i class="fas fa-times-circle mr-1"></i>${escapeHtml(x.usuario_nome)} — recusou${x.motivo_recusa ? ": " + escapeHtml(x.motivo_recusa) : ""}</span>`;
-    return `<span class="text-amber-700 font-bold"><i class="fas fa-hourglass-half mr-1"></i>${escapeHtml(x.usuario_nome)} — aguardando</span>`;
-  };
-
-  $("autorizacao-processo").innerHTML = (todas || []).map(x => `
-    <div class="text-xs border border-slate-100 rounded-sm px-2.5 py-1.5 ${x.id === autId ? "bg-amber-50 border-amber-200" : "bg-white"}">${statusAut(x)}</div>`).join("");
-
-  $("input-motivo-recusa").value = "";
-  $("msg-modal-autorizacao").classList.add("hidden");
-  $("modal-autorizacao").classList.remove("hidden");
 }
 
-function fecharModalAutorizacao() {
-  $("modal-autorizacao").classList.add("hidden");
-  authModalCtx = null;
-}
-
-async function confirmarOkAutorizacao() {
-  if (!authModalCtx) return;
-  const { error } = await supabase.from("autorizacoes_venda")
-    .update({ status: "aprovado", data_resposta: new Date().toISOString() })
-    .eq("id", authModalCtx.autId);
-  if (error) { mostrarToast("Erro: " + error.message); return; }
-
-  const { data: restantes } = await supabase.from("autorizacoes_venda")
-    .select("id").eq("venda_id", authModalCtx.vendaId).eq("status", "pendente");
-
-  fecharModalAutorizacao();
-  await carregarVendasSupabase();
-  renderizarVendas();
-  atualizarModalDetalhe();
-  mostrarToast(!restantes || restantes.length === 0
-    ? "Você autorizou — todos já autorizaram! O admin já pode aprovar."
-    : "Autorização registrada. Ainda aguardando outras pessoas.");
-}
-
-async function confirmarRecusaAutorizacao() {
-  if (!authModalCtx) return;
-  const motivo = $("input-motivo-recusa").value.trim();
-  if (!motivo) {
-    $("msg-modal-autorizacao").innerText = "Escreva a justificativa da recusa.";
-    $("msg-modal-autorizacao").classList.remove("hidden");
-    return;
-  }
-
-  const agora = new Date().toISOString();
-  const { error } = await supabase.from("autorizacoes_venda")
-    .update({ status: "recusado", motivo_recusa: motivo, data_resposta: agora })
-    .eq("id", authModalCtx.autId);
-  if (error) { mostrarToast("Erro: " + error.message); return; }
-
-  await supabase.from("vendas_casadas").update({
-    status: "negado",
-    motivo_negacao: `Autorização recusada por ${usuarioAtual.nome}: ${motivo}`,
-    data_resposta: agora
-  }).eq("id", authModalCtx.vendaId);
-
-  fecharModalAutorizacao();
-  await carregarVendasSupabase();
-  renderizarVendas();
-  renderizarInicio();
-  atualizarModalDetalhe();
-  mostrarToast("Autorização recusada. O pedido foi negado com a justificativa.");
-}
-
-/* ⬇ Lista RESUMIDA de pedidos avulsos + filtro por situação */
-function renderizarVendas() {
-  let lista = Object.values(vendasCache)
-    .sort((a, b) => new Date(b.data_envio) - new Date(a.data_envio));
-  if (filtroStatusVenda) lista = lista.filter(v => v.status === filtroStatusVenda);
-  const container = $("lista-vendas");
-
-  if (lista.length === 0) {
-    container.innerHTML = `<p class="py-8 text-center text-slate-400 italic text-sm">${filtroStatusVenda ? "Nenhum pedido avulso nesta situação." : "Nenhum pedido avulso enviado."}</p>`;
-    return;
-  }
-
-  container.innerHTML = lista.map(v => {
-    const corBorda =
-      v.status === "aprovado" ? "border-l-green-600" :
-      v.status === "negado_permanente" ? "border-l-red-700" :
-      v.status === "negado" ? "border-l-red-500" :
-      v.status === "aguardando_autorizacoes" ? "border-l-amber-400" : "border-l-indigo-400";
-
-    return `
-      <div class="bg-white border border-slate-200 border-l-4 ${corBorda} rounded-sm p-3.5 transition-colors hover:bg-slate-50">
-        <div class="flex justify-between items-center gap-2 flex-wrap">
-          <div class="flex items-baseline gap-2 flex-wrap min-w-0">
-            <span class="font-bold text-sm text-slate-800">${nomeLoja(v.filial_saida)} → ${nomeLoja(v.filial_destino)}</span>
-            <span class="text-[11px] text-slate-400">${dataHoraBr(v.data_envio)}</span>
-          </div>
-          <div class="flex items-center gap-2 flex-shrink-0">
-            ${badgeVendaLoja(v)}
-            <button onclick="abrirModalDetalheVendaLoja('${v.id}')" class="border border-slate-300 text-slate-600 hover:bg-slate-100 hover:text-blue-700 px-3 py-1.5 rounded-sm text-[11px] font-bold uppercase tracking-wide transition-colors whitespace-nowrap">
-              <i class="fas fa-search mr-1"></i> Ver detalhes
-            </button>
-          </div>
-        </div>
-      </div>`;
-  }).join("");
-}
-
-/* ⬇ Modal de detalhes do pedido avulso (loja) */
-function abrirModalDetalheVendaLoja(id) {
-  const v = vendasCache[id];
-  if (!v) return;
-  detalheAbertoId = id;
-  detalheAbertoTipo = "venda";
-  const pedidos = Array.isArray(v.pedidos) ? v.pedidos : [];
-  const evidencias = (Array.isArray(v.evidencias) && v.evidencias.length)
+function renderizarTimelineConversa(v) {
+  const evidenciasIniciais = (Array.isArray(v.evidencias) && v.evidencias.length)
     ? v.evidencias
     : (v.arquivo_nome ? [{ nome: v.arquivo_nome, conteudo: v.arquivo_conteudo }] : []);
 
-  // ⬅ BLOCO 1: PEDIDO ENVIADO (espaçoso, evidências uma abaixo da outra, obs em sub-bloco)
-  const blocoPedido = `
-    <div>
-      <span class="text-slate-400 font-bold uppercase text-[9px] tracking-wide block mb-1.5">Pedido enviado</span>
-      <div class="border border-slate-200 bg-slate-50/60 rounded-sm px-4 py-3 flex flex-col gap-2">
-        <p class="text-xs text-slate-600"><strong>Solicitante:</strong> ${escapeHtml(v.usuario_nome || "você")}</p>
-        <p class="text-xs text-slate-600"><strong>Data:</strong> ${dataHoraBr(v.data_envio)}</p>
-        <div class="flex items-center gap-1.5 text-[11px] font-bold text-slate-600 flex-wrap">
-          <span class="bg-white border border-slate-200 px-1.5 py-0.5 rounded-sm">Saída: ${nomeLoja(v.filial_saida)}</span>
-          <i class="fas fa-arrow-right text-slate-300 text-[9px]"></i>
-          <span class="bg-white border border-slate-200 px-1.5 py-0.5 rounded-sm">Destino: ${nomeLoja(v.filial_destino)}</span>
-        </div>
-        ${evidencias.length ? `
-        <div class="flex flex-col gap-1.5">
-          <span class="text-slate-400 font-bold uppercase text-[9px] tracking-wide">Evidências</span>
-          ${evidencias.map((ev, i) => `<p class="text-xs text-slate-500"><i class="fas fa-paperclip text-slate-300 mr-1"></i><a href="#" onclick="event.preventDefault(); baixarEvidenciaVenda('${v.id}', ${i})" class="text-blue-700 font-bold">${escapeHtml(ev.nome)}</a></p>`).join("")}
-        </div>` : ""}
-        ${v.obs ? `
-        <div class="border border-slate-200 bg-white rounded-sm px-3 py-2">
-          <span class="text-slate-400 font-bold uppercase text-[9px] tracking-wide block mb-1">Observação:</span>
-          <p class="text-xs text-slate-600"><i class="fas fa-comment-dots text-indigo-300 mr-1"></i>${escapeHtml(v.obs)}</p>
-        </div>` : ""}
-      </div>
-    </div>`;
-
-  // ⬅ RESPOSTAS DO ADMIN: histórico completo (negativas nunca somem) ou legado
-  // ⬅ TIMELINE CRONOLÓGICA: respostas do admin + seus ajustes em ORDEM DE DATA
   const historico = Array.isArray(v.historico_respostas) ? v.historico_respostas : [];
   const ajustesLista = Array.isArray(v.ajustes) ? v.ajustes : [];
 
-  const blocoResp = h => {
-    if (h.tipo === "aprovado") {
-      return `
-        <div>
-          <span class="text-slate-400 font-bold uppercase text-[9px] tracking-wide block mb-1">Resposta do admin — APROVADO</span>
-          <div class="border border-green-200 bg-green-50 rounded-sm px-3 py-2 flex flex-col gap-1">
-            ${(h.pedidos || []).length ? blocoPedidos(h.pedidos) : `<p class="text-[11px] text-green-700 italic">Sem pedidos registrados.</p>`}
-            <p class="text-[11px] text-green-700"><strong>Concluído em:</strong> ${dataHoraBr(h.data)} &nbsp;·&nbsp; <strong>por:</strong> ${escapeHtml(h.por || "Admin")}</p>
-          </div>
-        </div>`;
+  let respostasNormalizadas = [...historico];
+  if (respostasNormalizadas.length === 0) {
+    if (v.status === "aprovado") {
+      respostasNormalizadas.push({
+        tipo: "aprovado",
+        pedidos: Array.isArray(v.pedidos) ? v.pedidos : [],
+        data: v.data_resposta || v.data_envio,
+        por: v.respondido_por || "Equipe Transferência"
+      });
+    } else if (v.status === "negado" || v.status === "negado_permanente") {
+      respostasNormalizadas.push({
+        tipo: v.status,
+        motivo: v.motivo_negacao || "",
+        data: v.data_resposta || v.data_envio,
+        por: v.respondido_por || "Equipe Transferência"
+      });
     }
-    const def = h.tipo === "negado_permanente";
-    return `
-      <div>
-        <span class="text-slate-400 font-bold uppercase text-[9px] tracking-wide block mb-1">Resposta do admin — ${def ? "NEGADO DEFINITIVAMENTE" : "NEGADO"}</span>
-        <div class="border border-red-200 bg-red-50 rounded-sm px-3 py-2 flex flex-col gap-1.5">
-          ${h.motivo ? `
-          <div class="border border-red-200 bg-white rounded-sm px-2.5 py-1.5">
-            <span class="text-slate-400 font-bold uppercase text-[9px] tracking-wide block mb-0.5">Observação:</span>
-            <p class="text-[11px] text-red-600"><i class="fas fa-ban text-red-300 mr-1"></i><strong>${escapeHtml(h.motivo)}</strong></p>
-          </div>` : ""}
-          <p class="text-[11px] text-red-600"><strong>${def ? "Negado definitivamente em:" : "Negado em:"}</strong> ${dataHoraBr(h.data)} &nbsp;·&nbsp; <strong>por:</strong> ${escapeHtml(h.por || "Admin")}</p>
-        </div>
-      </div>`;
-  };
-
-  const blocoAjust = a => `
-    <div>
-      <span class="text-slate-400 font-bold uppercase text-[9px] tracking-wide block mb-1">Seu ajuste</span>
-      <div class="border border-slate-200 bg-white rounded-sm px-3 py-2 flex flex-col gap-1.5">
-        <p class="text-[11px] text-slate-400">${escapeHtml(a.por)} · ${dataHoraBr(a.data)}</p>
-        ${a.obs ? `
-        <div class="border border-slate-200 bg-slate-50 rounded-sm px-2.5 py-1.5">
-          <span class="text-slate-400 font-bold uppercase text-[9px] tracking-wide block mb-0.5">Observação:</span>
-          <p class="text-[11px] text-slate-600"><i class="fas fa-comment-dots text-sky-400 mr-1"></i>${escapeHtml(a.obs)}</p>
-        </div>` : ""}
-        ${(a.evidencias || []).map((ev, i) => `<p class="text-[11px] text-slate-500"><i class="fas fa-paperclip text-slate-300 mr-1"></i><a href="#" onclick="event.preventDefault(); baixarEvidenciaAjuste('${v.id}', '${a.data}', ${i})" class="text-blue-700 font-bold">${escapeHtml(ev.nome)}</a></p>`).join("")}
-      </div>
-    </div>`;
-
-  // Junta respostas + ajustes e ordena por data (mais antigo primeiro)
-  const eventos = [
-    ...historico.map(h => ({ data: new Date(h.data), html: blocoResp(h) })),
-    ...ajustesLista.map(a => ({ data: new Date(a.data), html: blocoAjust(a) }))
-  ].sort((x, y) => x.data - y.data);
-
-  // Registro antigo sem histórico: monta a resposta atual pelo status
-  let timelineHtml;
-  if (eventos.length) {
-    timelineHtml = eventos.map(e => e.html).join("");
-  } else if (v.status === "aprovado") {
-    timelineHtml = blocoResp({ tipo: "aprovado", pedidos, data: v.data_resposta, por: v.respondido_por });
-  } else if (v.status === "negado" || v.status === "negado_permanente") {
-    timelineHtml = blocoResp({ tipo: v.status, motivo: v.motivo_negacao, data: v.data_resposta, por: v.respondido_por });
-  } else {
-    timelineHtml = "";
   }
 
-  $("modal-detalhe-conteudo").innerHTML = `
-    <h2 class="text-lg font-bold text-slate-800 mb-1">Pedido avulso</h2>
-    <div class="flex items-center gap-2 mb-3 flex-wrap">${badgeVendaLoja(v)}</div>
-    <div class="flex flex-col gap-3">
-      ${blocoPedido}
-      ${timelineHtml}
-    </div>
-    ${v.status === "negado" ? `
-    <div class="flex justify-end pt-3">
-      <button onclick="abrirModalAjuste('${v.id}')" class="bg-blue-700 hover:bg-blue-800 text-white px-4 py-2 rounded-sm text-xs font-bold uppercase tracking-wide transition-colors whitespace-nowrap">
-        <i class="fas fa-reply mr-1"></i> Responder ao admin / ajustar
+  const eventos = [
+    {
+      data: v.data_envio,
+      autor: v.usuario_nome || nomeLoja(v.loja_id),
+      badge: "Pedido enviado",
+      corPonto: "bg-slate-700",
+      corBadge: "bg-slate-100 text-slate-700 border-slate-300",
+      texto: v.obs,
+      evidencias: evidenciasIniciais,
+      tipoEvidencia: "inicial"
+    },
+    ...respostasNormalizadas.map(h => ({
+      data: h.data,
+      autor: h.por || "Equipe Transferência",
+      badge: h.tipo === "aprovado" ? "Aprovado" : h.tipo === "negado_permanente" ? "Recusado" : "Ajuste solicitado",
+      corPonto: h.tipo === "aprovado" ? "bg-green-600" : h.tipo === "negado_permanente" ? "bg-red-600" : "bg-amber-500",
+      corBadge: h.tipo === "aprovado"
+        ? "bg-green-50 text-green-700 border-green-200"
+        : h.tipo === "negado_permanente"
+          ? "bg-red-50 text-red-700 border-red-200"
+          : "bg-amber-50 text-amber-700 border-amber-200",
+      texto: h.motivo || null,
+      pedidos: h.pedidos || []
+    })),
+    ...ajustesLista.map(a => ({
+      data: a.data,
+      autor: a.por || v.usuario_nome || "Loja",
+      badge: "Ajuste enviado",
+      corPonto: "bg-blue-600",
+      corBadge: "bg-blue-50 text-blue-700 border-blue-200",
+      texto: a.obs || null,
+      evidencias: a.evidencias || [],
+      tipoEvidencia: "ajuste",
+      dataAjuste: a.data
+    }))
+  ].sort((a, b) => new Date(a.data) - new Date(b.data));
+
+  const timelineHtml = eventos.map((ev, idx) => {
+    const ultimo = idx === eventos.length - 1;
+
+    const anexosHtml = (ev.evidencias || []).length ? `
+      <div class="flex flex-wrap gap-1.5 mt-2">
+        ${ev.evidencias.map((arq, i) => {
+          const fnDownload = ev.tipoEvidencia === "inicial"
+            ? `baixarEvidenciaVenda('${v.id}', ${i})`
+            : `baixarEvidenciaAjuste('${v.id}', ${JSON.stringify(ev.dataAjuste)}, ${i})`;
+          return `
+            <a href="#" onclick='event.preventDefault(); ${fnDownload}'
+               class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-slate-200 bg-slate-50 hover:bg-blue-50 hover:border-blue-300 text-[11px] font-semibold text-slate-700 hover:text-blue-700 transition-colors">
+              <i class="fas fa-paperclip text-slate-400"></i>
+              <span class="truncate max-w-[220px]">${escapeHtml(arq.nome)}</span>
+            </a>`;
+        }).join("")}
+      </div>` : "";
+
+    const pedidosHtml = (ev.pedidos || []).length ? `
+      <div class="mt-2 space-y-1.5">
+        ${ev.pedidos.map(p => `
+          <div class="flex items-center justify-between gap-2 bg-green-50/70 border border-green-200 rounded-md px-2.5 py-1.5">
+            <div class="text-xs text-green-900 truncate">
+              <span class="font-mono font-bold">${escapeHtml(p.numero)}</span>
+              ${p.obs ? `<span class="text-green-700 ml-1.5">— ${escapeHtml(p.obs)}</span>` : ""}
+            </div>
+            <button type="button" onclick="copiarTexto('${escapeHtml(p.numero)}')"
+                    class="text-[10px] font-bold uppercase tracking-wide text-green-700 hover:text-green-900 bg-white border border-green-200 px-2 py-0.5 rounded flex-shrink-0">
+              <i class="fas fa-copy mr-1"></i>Copiar
+            </button>
+          </div>`).join("")}
+      </div>` : "";
+
+    return `
+      <div class="relative pl-6 ${ultimo ? "" : "pb-5"}">
+        ${ultimo ? "" : `<span class="absolute left-[5px] top-3 bottom-0 w-[2px] bg-slate-200"></span>`}
+        <span class="absolute left-0 top-1.5 w-3 h-3 rounded-full ${ev.corPonto} ring-4 ring-white"></span>
+
+        <div class="flex items-center gap-2 flex-wrap">
+          <span class="text-[10px] font-bold uppercase tracking-wide px-2 py-0.5 rounded border ${ev.corBadge}">
+            ${ev.badge}
+          </span>
+          <span class="text-xs font-bold text-slate-900">${escapeHtml(ev.autor)}</span>
+          <span class="text-[11px] text-slate-400">· ${dataHoraBr(ev.data)}</span>
+        </div>
+
+        ${ev.texto ? `<p class="text-xs text-slate-600 mt-1.5 leading-relaxed whitespace-pre-line">${escapeHtml(ev.texto)}</p>` : ""}
+        ${anexosHtml}
+        ${pedidosHtml}
+      </div>`;
+  }).join("");
+
+  return `
+    ${renderizarTabelaItens(v.itens)}
+    <div class="py-1">${timelineHtml}</div>
+  `;
+}
+
+function abrirModalDetalheVenda(id) {
+  const v = vendasCache[id];
+  if (!v) return;
+
+  const precisaAjuste = v.status === "negado";
+  ajusteVendaId = precisaAjuste ? id : null;
+  evidenciasSelecionadas.ajuste = [];
+
+  const box = $("modal-detalhe-box");
+  const diaInfo = diaAtendimentoFilial(v.loja_id);
+
+  // Cabeçalho full-width com X isolado
+  const headerModal = `
+    <div class="flex items-start justify-between gap-4 border-b border-slate-200 pb-4 mb-5">
+      <div class="min-w-0">
+        <div class="flex items-center gap-2.5 flex-wrap">
+          <h2 class="text-base sm:text-lg font-extrabold text-slate-900 tracking-tight">
+            ${nomeLoja(v.filial_saida)} <span class="text-slate-400 mx-1">→</span> ${nomeLoja(v.filial_destino)}
+          </h2>
+          ${badgeVenda(v)}
+        </div>
+        <p class="text-xs text-slate-500 mt-1 flex items-center gap-1.5 flex-wrap">
+          <span>Solicitado por <strong class="text-slate-700">${escapeHtml(v.usuario_nome || nomeLoja(v.loja_id))}</strong></span>
+          <span>· Origem: <strong class="text-slate-700">${nomeLoja(v.loja_id)}</strong></span>
+          ${diaInfo ? `<span>· Atendimento: <strong class="${diaInfo.ehHoje ? "text-emerald-700" : "text-slate-700"}">${diaInfo.label}${diaInfo.ehHoje ? " (Hoje)" : ""}</strong></span>` : ""}
+        </p>
+      </div>
+      <button type="button" onclick="fecharModalDetalhe()" title="Fechar (ESC)"
+              class="z-20 w-8 h-8 flex items-center justify-center rounded-md text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors text-xl font-medium leading-none flex-shrink-0 outline-none">
+        &times;
       </button>
-    </div>` : ""}`;
+    </div>`;
+
+  if (precisaAjuste) {
+    box.classList.remove("max-w-2xl");
+    box.classList.add("max-w-4xl");
+
+    $("modal-detalhe-conteudo").innerHTML = `
+      ${headerModal}
+      <div class="grid grid-cols-1 lg:grid-cols-[1.25fr_1fr] gap-6 items-start">
+        <!-- Coluna Esquerda: Histórico da conversa -->
+        <div class="min-w-0">
+          ${renderizarTimelineConversa(v)}
+        </div>
+
+        <!-- Coluna Direita: Responder e Reenviar Ajuste -->
+        <div class="bg-amber-50/50 border border-amber-200 rounded-md p-4 lg:sticky lg:top-0 space-y-3">
+          <div class="flex items-center gap-2 text-amber-800">
+            <i class="fas fa-reply"></i>
+            <p class="text-xs font-extrabold uppercase tracking-wide">Responder e reenviar ajuste</p>
+          </div>
+          <p class="text-[11px] text-amber-900/80 leading-relaxed">
+            Envie a correção ou o anexo solicitado pela equipe de transferências. O pedido voltará para análise.
+          </p>
+
+          <div>
+            <label class="block text-xs font-bold text-slate-700 mb-1">Mensagem / explicação <span class="text-red-500">*</span></label>
+            <textarea id="input-ajuste-obs" rows="4" placeholder="Descreva o ajuste realizado..."
+                      class="w-full bg-white border border-slate-300 rounded-md p-2.5 text-sm outline-none focus:border-blue-600"></textarea>
+          </div>
+
+          <div>
+            <div class="flex items-center justify-between mb-1">
+              <label class="text-[11px] font-semibold text-slate-600">Anexar evidência</label>
+              <span class="text-[10px] font-semibold text-blue-700 bg-white border border-blue-200 px-1.5 py-0.5 rounded">Ctrl+V</span>
+            </div>
+            <label class="flex items-center justify-center gap-2 border border-dashed border-slate-300 hover:border-blue-400 bg-white rounded-md p-2.5 cursor-pointer transition-colors">
+              <i class="fas fa-paperclip text-slate-400 text-xs"></i>
+              <span class="text-xs font-semibold text-slate-600">Selecionar arquivo ou colar print</span>
+              <input type="file" multiple accept=".pdf,.xlsx,.xls,.csv,.png,.jpg,.jpeg,.webp" class="hidden" onchange="aoSelecionarArquivos(this, 'ajuste')">
+            </label>
+            <div id="lista-evidencias-ajuste" class="flex flex-wrap gap-1.5 mt-2"></div>
+          </div>
+
+          <p id="msg-ajuste-loja" class="text-xs text-red-600 font-medium hidden"></p>
+
+          <button type="button" onclick="confirmarAjusteLoja()" id="btn-enviar-ajuste"
+                  class="w-full bg-blue-700 hover:bg-blue-800 text-white font-bold py-2.5 rounded-md uppercase text-xs tracking-wider transition-colors">
+            <i class="fas fa-paper-plane mr-1"></i> Reenviar para análise
+          </button>
+        </div>
+      </div>`;
+  } else {
+    box.classList.remove("max-w-4xl");
+    box.classList.add("max-w-2xl");
+
+    const avisoStatus = v.status === "pendente"
+      ? `<div class="mt-4 bg-slate-50 border border-slate-200 rounded-md px-3.5 py-2.5 text-xs text-slate-600 flex items-center gap-2">
+           <i class="fas fa-clock text-indigo-500"></i>
+           <span>Aguardando análise da equipe de transferências${diaInfo ? ` (atendimento da filial: <strong>${diaInfo.label}</strong>)` : ""}.</span>
+         </div>`
+      : "";
+
+    $("modal-detalhe-conteudo").innerHTML = `
+      ${headerModal}
+      ${renderizarTimelineConversa(v)}
+      ${avisoStatus}
+    `;
+  }
+
   $("modal-detalhe").classList.remove("hidden");
 }
 
-function baixarVendaPorId(id) {
-  const v = vendasCache[id];
-  if (v?.arquivo_conteudo) baixarArquivo(v.arquivo_nome, v.arquivo_conteudo);
+async function confirmarAjusteLoja() {
+  if (!ajusteVendaId) return;
+  const obs = $("input-ajuste-obs").value.trim();
+  const msg = $("msg-ajuste-loja");
+  if (!obs) {
+    msg.innerText = "Descreva o ajuste realizado antes de reenviar.";
+    msg.classList.remove("hidden");
+    return;
+  }
+
+  const btn = $("btn-enviar-ajuste");
+  btn.disabled = true;
+  btn.innerText = "Reenviando...";
+
+  try {
+    const evidencias = [];
+    for (const sel of evidenciasSelecionadas.ajuste) {
+      const conteudo = await processarArquivoEvidencia(sel.arquivo);
+      evidencias.push({ nome: sel.nome, conteudo });
+    }
+
+    const v = vendasCache[ajusteVendaId];
+    const agora = new Date().toISOString();
+    const ajustesAtualizados = [
+      ...(Array.isArray(v?.ajustes) ? v.ajustes : []),
+      {
+        obs,
+        evidencias,
+        data: agora,
+        por: usuarioAtual.nome
+      }
+    ];
+
+    const { error } = await supabase.from("vendas_casadas")
+      .update({
+        status: "pendente",
+        ajustes: ajustesAtualizados
+      })
+      .eq("id", ajusteVendaId);
+    if (error) throw error;
+
+    fecharModalDetalhe();
+    await carregarVendasLoja();
+    renderizarInicio();
+    renderizarVendas();
+    mostrarToast("Ajuste reenviado para a equipe de transferências!");
+  } catch (err) {
+    msg.innerText = "Erro: " + err.message;
+    msg.classList.remove("hidden");
+  } finally {
+    btn.disabled = false;
+    btn.innerHTML = '<i class="fas fa-paper-plane mr-1"></i> Reenviar para análise';
+  }
 }
 
-function evidenciasDaVenda(v) {
-  return (Array.isArray(v.evidencias) && v.evidencias.length)
-    ? v.evidencias
-    : (v.arquivo_nome ? [{ nome: v.arquivo_nome, conteudo: v.arquivo_conteudo }] : []);
-}
-
+/* Downloads de evidências */
 function baixarEvidenciaVenda(vendaId, i) {
   const v = vendasCache[vendaId];
   if (!v) return;
-  const lista = evidenciasDaVenda(v);
+  const lista = (Array.isArray(v.evidencias) && v.evidencias.length)
+    ? v.evidencias
+    : (v.arquivo_nome ? [{ nome: v.arquivo_nome, conteudo: v.arquivo_conteudo }] : []);
   if (lista[i]) baixarArquivo(lista[i].nome, lista[i].conteudo);
 }
 
@@ -1395,83 +1349,191 @@ function baixarEvidenciaAjuste(vendaId, dataAjuste, i) {
   const v = vendasCache[vendaId];
   if (!v || !Array.isArray(v.ajustes)) return;
   const ajuste = v.ajustes.find(a => a.data === dataAjuste);
-  if (ajuste?.evidencias?.[i]) baixarArquivo(ajuste.evidencias[i].nome, ajuste.evidencias[i].conteudo);
+  if (ajuste?.evidencias?.[i]) {
+    baixarArquivo(ajuste.evidencias[i].nome, ajuste.evidencias[i].conteudo);
+  }
 }
 
 /* =========================================================
-   RESPONDER AO ADMIN (ajuste após negado)
+   ABA: PEDIDOS AVULSOS — LISTA LIMPA E ESCANEÁVEL
    ========================================================= */
-function abrirModalAjuste(id) {
-  const v = vendasCache[id];
-  if (!v) return;
-  ajusteVendaId = id;
-  $("modal-ajuste-info").innerText = `Pedido avulso ${nomeLoja(v.filial_saida)} → ${nomeLoja(v.filial_destino)} · enviado em ${dataHoraBr(v.data_envio)}`;
-  $("modal-ajuste-motivo").innerText = v.motivo_negacao ? `Pedida do admin: ${v.motivo_negacao}` : "";
-  $("modal-ajuste-motivo").style.display = v.motivo_negacao ? "" : "none";
-  evidenciasSelecionadas.ajuste = [];
-  renderizarEvidenciasSelecionadas("lista-evidencias-ajuste", "ajuste");
-  $("ajuste-obs").value = "";
-  $("msg-modal-ajuste").classList.add("hidden");
-  $("modal-resposta-admin").classList.remove("hidden");
+function filtrarBuscaVendas(texto) {
+  buscaVenda = texto.trim().toLowerCase();
+  renderizarVendas();
 }
 
-function fecharModalAjuste() {
-  $("modal-resposta-admin").classList.add("hidden");
-  ajusteVendaId = null;
-}
+function renderizarVendas() {
+  let lista = Object.values(vendasCache)
+    .sort((a, b) => new Date(b.data_envio) - new Date(a.data_envio));
 
-async function confirmarAjusteAvulso() {
-  const v = vendasCache[ajusteVendaId];
-  if (!v) return;
-  const btn = $("btn-confirmar-ajuste");
-  btn.disabled = true;
-  btn.innerText = "Enviando...";
-  try {
-    const selecionadas = evidenciasSelecionadas.ajuste;
-    const obs = $("ajuste-obs").value.trim();
-    if (!selecionadas.length && !obs) {
-      $("msg-modal-ajuste").innerText = "Adicione uma evidência ou escreva o que foi ajustado.";
-      $("msg-modal-ajuste").classList.remove("hidden");
-      return;
-    }
-    const evidencias = [];
-    for (const sel of selecionadas) {
-      const conteudo = await lerArquivoBruto(sel.arquivo);
-      evidencias.push({ nome: sel.nome, conteudo });
-    }
-    const ajustes = [...(Array.isArray(v.ajustes) ? v.ajustes : []),
-      { obs, evidencias, data: new Date().toISOString(), por: usuarioAtual.nome }];
-    const { error } = await supabase.from("vendas_casadas")
-      .update({ status: "pendente", ajustes })
-      .eq("id", ajusteVendaId);
-    if (error) throw error;
-
-    fecharModalAjuste();
-    await carregarVendasSupabase();
-    renderizarVendas();
-    renderizarInicio();
-    atualizarModalDetalhe();
-    mostrarToast("Ajuste enviado ao admin.");
-  } catch (err) {
-    $("msg-modal-ajuste").innerText = "Erro: " + err.message;
-    $("msg-modal-ajuste").classList.remove("hidden");
-  } finally {
-    btn.disabled = false;
-    btn.innerText = "Enviar ajuste";
+  if (filtroFilialLoja) {
+    lista = lista.filter(v =>
+      v.loja_id === filtroFilialLoja || v.filial_destino === filtroFilialLoja || v.filial_saida === filtroFilialLoja
+    );
   }
+
+  if (filtroStatusVenda) {
+    lista = lista.filter(v => statusChaveVenda(v) === filtroStatusVenda);
+  }
+
+  if (buscaVenda) {
+    lista = lista.filter(v => {
+      const textoItens = Array.isArray(v.itens)
+        ? v.itens.map(it => `${it.sku || ""} ${it.pv || ""}`).join(" ")
+        : "";
+      const textoPedidos = Array.isArray(v.pedidos)
+        ? v.pedidos.map(p => `${p.numero || ""} ${p.obs || ""}`).join(" ")
+        : "";
+      const alvo = [
+        v.usuario_nome,
+        nomeLoja(v.loja_id),
+        nomeLoja(v.filial_saida),
+        nomeLoja(v.filial_destino),
+        v.obs,
+        textoItens,
+        textoPedidos
+      ].join(" ").toLowerCase();
+      return alvo.includes(buscaVenda);
+    });
+  }
+
+  const contador = $("contador-vendas");
+  if (contador) contador.innerText = lista.length;
+
+  const container = $("lista-vendas");
+  if (!container) return;
+
+  if (lista.length === 0) {
+    const temFiltro = filtroFilialLoja || filtroStatusVenda || buscaVenda;
+    container.innerHTML = `<p class="py-12 text-center text-slate-400 italic text-sm">${temFiltro ? "Nenhum pedido avulso encontrado para este filtro." : "Nenhum pedido avulso enviado ainda."}</p>`;
+    return;
+  }
+
+  container.innerHTML = lista.map(v => {
+    const ch = statusChaveVenda(v);
+    const precisaAjuste = ch === "negado";
+    const itensResumo = resumirItensInline(v.itens);
+    const pedidos = Array.isArray(v.pedidos) ? v.pedidos : [];
+
+    let detalheSecundario = "";
+    if (ch === "aprovado" && pedidos.length) {
+      detalheSecundario = `
+        <span class="inline-flex items-center gap-1.5 flex-wrap">
+          ${pedidos.map(p => `
+            <button type="button" onclick="event.stopPropagation(); copiarTexto('${escapeHtml(p.numero)}')" title="Copiar nº do pedido"
+                    class="inline-flex items-center gap-1 text-[11px] font-mono font-semibold text-slate-700 bg-slate-100 hover:bg-green-50 hover:text-green-700 px-2 py-0.5 rounded transition-colors">
+              #${escapeHtml(p.numero)} <i class="fas fa-copy text-[9px] opacity-60"></i>
+            </button>`).join("")}
+        </span>`;
+    } else if ((ch === "negado" || ch === "negado_permanente") && v.motivo_negacao) {
+      detalheSecundario = `<span class="${ch === "negado" ? "text-amber-800 font-medium" : "text-slate-500"} truncate">· ${ch === "negado" ? "Ajuste" : "Motivo"}: ${escapeHtml(v.motivo_negacao)}</span>`;
+    }
+
+    return `
+      <div onclick="abrirModalDetalheVenda('${v.id}')"
+           class="px-5 py-3.5 ${precisaAjuste ? "bg-amber-50/40 hover:bg-amber-50/80" : "hover:bg-slate-50/90"} transition-colors cursor-pointer flex items-center justify-between gap-4">
+        <div class="min-w-0 flex-1">
+          <div class="flex items-center gap-2 flex-wrap">
+            <span class="font-bold text-sm text-slate-900">${nomeLoja(v.filial_saida)} <span class="text-slate-400 font-normal">→</span> ${nomeLoja(v.filial_destino)}</span>
+            ${usuarioAtual.role === "supervisor" ? `<span class="text-[10px] font-semibold text-slate-500 bg-slate-100 px-2 py-0.5 rounded-full">${nomeLoja(v.loja_id)}</span>` : ""}
+          </div>
+
+          <div class="flex items-center gap-2 flex-wrap text-xs text-slate-500 mt-1">
+            <span>${escapeHtml(v.usuario_nome || nomeLoja(v.loja_id))} · ${dataHoraBr(v.data_envio)}</span>
+            ${itensResumo ? `<span class="text-slate-700 font-medium">· ${itensResumo}</span>` : ""}
+            ${detalheSecundario}
+          </div>
+        </div>
+
+        <div class="flex items-center gap-3 flex-shrink-0">
+          ${badgeVenda(v)}
+          ${precisaAjuste
+            ? `<span class="bg-amber-500 hover:bg-amber-600 text-white px-3 py-1.5 rounded-md text-xs font-semibold transition-colors">Responder</span>`
+            : `<i class="fas fa-chevron-right text-slate-300 text-xs"></i>`}
+        </div>
+      </div>`;
+  }).join("");
+}
+
+/* =========================================================
+   ABA: CALENDÁRIO DA LOJA
+   ========================================================= */
+let calAno = new Date().getFullYear();
+let calMes = new Date().getMonth();
+
+const NOMES_MESES = ["Janeiro","Fevereiro","Março","Abril","Maio","Junho","Julho","Agosto","Setembro","Outubro","Novembro","Dezembro"];
+
+function mudarMes(delta) {
+  calMes += delta;
+  if (calMes < 0) { calMes = 11; calAno--; }
+  if (calMes > 11) { calMes = 0; calAno++; }
+  renderizarCalendario();
+}
+
+function dataDevidaFilial(f, date) {
+  if (f.dia_semana === null || f.dia_semana === undefined) return false;
+  if (date.getDay() !== f.dia_semana) return false;
+  if (f.ciclo_inicio) {
+    const DIA = 86400000;
+    const inicio = new Date(f.ciclo_inicio + "T00:00:00");
+    const d = new Date(date); d.setHours(0, 0, 0, 0);
+    const diff = Math.round((d.getTime() - inicio.getTime()) / DIA);
+    if (diff < 0) return false;
+    const ciclo = f.periodicidade === "quinzenal" ? 14 : 7;
+    return diff % ciclo === 0;
+  }
+  return true;
+}
+
+function renderizarCalendario() {
+  if (!$("cal-grade")) return;
+  const minhasFiliais = filiaisDoUsuario();
+  const hoje = new Date(); hoje.setHours(0, 0, 0, 0);
+  $("cal-titulo").innerText = `${NOMES_MESES[calMes]} de ${calAno}`;
+
+  const primeiro = new Date(calAno, calMes, 1);
+  const offset = (primeiro.getDay() + 6) % 7;
+  const diasNoMes = new Date(calAno, calMes + 1, 0).getDate();
+
+  let html = `<div class="grid grid-cols-7 gap-1 text-center text-[10px] font-extrabold text-slate-400 uppercase mb-1">` +
+    ["Seg", "Ter", "Qua", "Qui", "Sex", "Sáb", "Dom"].map(d => `<span>${d}</span>`).join("") +
+    `</div><div class="grid grid-cols-7 gap-1">`;
+
+  for (let i = 0; i < offset; i++) html += "<div></div>";
+
+  for (let dia = 1; dia <= diasNoMes; dia++) {
+    const date = new Date(calAno, calMes, dia);
+    const ehHoje = date.getTime() === hoje.getTime();
+    const chips = minhasFiliais
+      .filter(f => dataDevidaFilial(f, date))
+      .map(f => `<span title="${escapeHtml(f.nome)} — dia de atendimento" class="block text-[9px] font-bold px-1 py-0.5 rounded border bg-blue-50 text-blue-700 border-blue-200">${escapeHtml(f.id)}</span>`)
+      .join("");
+
+    const mesmoDia = (d1, d2) => d1.getFullYear() === d2.getFullYear() && d1.getMonth() === d2.getMonth() && d1.getDate() === d2.getDate();
+    const nVends = Object.values(vendasCache).filter(v => mesmoDia(new Date(v.data_envio), date)).length;
+    const htmlEventos = nVends
+      ? `<div class="mt-0.5 text-[9px] font-bold text-indigo-600"><i class="fas fa-box-open mr-0.5"></i>${nVends}</div>`
+      : "";
+
+    html += `
+      <div class="min-h-[60px] border ${ehHoje ? "border-blue-400 bg-blue-50/40" : "border-slate-200"} rounded-md p-1">
+        <span class="text-[10px] font-bold ${ehHoje ? "text-blue-700" : "text-slate-500"}">${dia}</span>
+        <div class="flex flex-col gap-0.5 mt-0.5">${chips}</div>
+        ${htmlEventos}
+      </div>`;
+  }
+  html += "</div>";
+  $("cal-grade").innerHTML = html;
 }
 
 /* ---------- Expõe funções usadas nos onclick inline ---------- */
 Object.assign(window, {
-  toggleDropdown, toggleSidebarDesktop, toggleMobileMenu, mudarAba,
-  atualizarTudo, sairDoSistema, abrirModalCadastro, fecharModalCadastro,
-  abrirModalResposta, fecharModalResposta, confirmarResposta,
-  baixarTransfPorId, baixarVendaPorId, baixarEvidenciaVenda, baixarEvidenciaAjuste,
-  abrirModalAutorizacao, fecharModalAutorizacao,
-  confirmarOkAutorizacao, confirmarRecusaAutorizacao,
-  fecharModalDetalhe, abrirModalDetalheTransfLoja, abrirModalDetalheVendaLoja,
-  abrirModalPedidoAvulso, fecharModalPedidoAvulso,
-  abrirModalAjuste, fecharModalAjuste, confirmarAjusteAvulso,
-  adicionarEvidencia, removerEvidencia,
-  abrirModalAvisoRegra, fecharModalAvisoRegra
+  alternarAbaAuth, toggleDropdown, toggleSidebarDesktop, toggleMobileMenu,
+  mudarAba, atualizarTudo, sairDoSistema,
+  abrirModalNovoPedido, fecharModalNovoPedido,
+  adicionarLinhaItemVenda, removerLinhaItemVenda,
+  aoSelecionarArquivos, removerEvidenciaSelecionada,
+  abrirModalDetalheVenda, fecharModalDetalhe, confirmarAjusteLoja,
+  baixarEvidenciaVenda, baixarEvidenciaAjuste,
+  copiarTexto, filtrarBuscaVendas, mudarMes
 });

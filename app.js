@@ -497,27 +497,31 @@ function toggleMobileMenu() {
 }
 
 function mudarAba(aba) {
-  ["inicio", "vendas", "calendario", "sugestoes"].forEach(s => {
-    $("secao-" + s).classList.add("hidden");
+  ["inicio", "vendas", "sugestoes"].forEach(s => {
+    $("secao-" + s)?.classList.add("hidden");
     const btn = $("btn-aba-" + s);
-    btn.classList.remove("border-blue-400", "bg-slate-800", "text-slate-200");
-    btn.classList.add("border-transparent", "text-slate-400");
+    if (btn) {
+      btn.classList.remove("border-blue-400", "bg-slate-800", "text-slate-200");
+      btn.classList.add("border-transparent", "text-slate-400");
+    }
   });
-  $("secao-" + aba).classList.remove("hidden");
+  $("secao-" + aba)?.classList.remove("hidden");
   const btnAtivo = $("btn-aba-" + aba);
-  btnAtivo.classList.remove("border-transparent", "text-slate-400");
-  btnAtivo.classList.add("border-blue-400", "bg-slate-800", "text-slate-200");
+  if (btnAtivo) {
+    btnAtivo.classList.remove("border-transparent", "text-slate-400");
+    btnAtivo.classList.add("border-blue-400", "bg-slate-800", "text-slate-200");
+  }
 
   const titulos = {
     inicio:    ["Início", "Acompanhe seus pedidos avulsos e sugestões de transferência."],
     vendas:    ["Pedidos Avulsos", "Abra novos pedidos a qualquer momento e acompanhe o retorno da equipe de transferências."],
-    calendario:["Calendário", "Dias de atendimento da filial e histórico de envios."],
     sugestoes: ["Sugestões de Transferência", "Baixe a planilha enviada pelo administrador, aceite ou sugira mudanças e acompanhe os pedidos gravados."]
   };
-  $("titulo-pagina").innerText = titulos[aba][0];
-  $("subtitulo-pagina").innerText = titulos[aba][1];
+  if (titulos[aba]) {
+    $("titulo-pagina").innerText = titulos[aba][0];
+    $("subtitulo-pagina").innerText = titulos[aba][1];
+  }
 
-  if (aba === "calendario") renderizarCalendario();
   if (window.innerWidth < 768) toggleMobileMenu();
 }
 
@@ -534,7 +538,6 @@ async function atualizarTudo(mostrarAviso = false) {
   renderizarInicio();
   renderizarVendas();
   renderizarSugestoes();
-  if (!$("secao-calendario").classList.contains("hidden")) renderizarCalendario();
   if (mostrarAviso) mostrarToast("Dados atualizados.");
 }
 
@@ -606,14 +609,12 @@ function iniciarRealtime() {
       carregarVendasLoja().then(() => {
         renderizarInicio();
         renderizarVendas();
-        if (!$("secao-calendario").classList.contains("hidden")) renderizarCalendario();
       });
     })
     .on("postgres_changes", { event: "*", schema: "public", table: "sugestoes" }, () => {
       carregarSugestoesLoja().then(() => {
         renderizarInicio();
         renderizarSugestoes();
-        if (!$("secao-calendario").classList.contains("hidden")) renderizarCalendario();
       });
     })
     .on("postgres_changes", { event: "*", schema: "public", table: "filiais" }, () => atualizarTudo())
@@ -624,7 +625,7 @@ function iniciarRealtime() {
 }
 
 /* =========================================================
-   ABA: INÍCIO (KPIs + Atenção Necessária + Atividade Recente)
+   ABA: INÍCIO (KPIs Unificados + Atenção Necessária)
    ========================================================= */
 function renderizarBannerDiaFilial() {
   const container = $("banner-dia-filial");
@@ -667,7 +668,10 @@ function renderizarInicio() {
   const ajusteSolicitado = vendas.filter(v => v.status === "negado");
   const reenviados = vendas.filter(v => ehReenviado(v));
   const aprovados = vendas.filter(v => v.status === "aprovado");
+
   const sugestoesPendentes = sugestoes.filter(t => t.status === "sugerido");
+  const sugestoesRespondidas = sugestoes.filter(t => t.status === "respondido");
+  const sugestoesGravadas = sugestoes.filter(t => t.status === "pedido");
 
   // Badge na sidebar para pedidos que precisam de ajuste da loja
   const badgeAjustes = $("badge-menu-ajustes");
@@ -683,24 +687,50 @@ function renderizarInicio() {
     badgeSugestoes.classList.toggle("hidden", sugestoesPendentes.length === 0);
   }
 
-  const card = (numero, rotulo, cor, icone) => `
+  const card = (numero, rotulo, cor, icone, subtexto = "") => `
     <div class="bg-white border border-slate-200 rounded-md p-5 border-t-4 ${cor}">
       <div class="flex items-center justify-between mb-2">
         <span class="text-[11px] font-bold text-slate-400 uppercase tracking-wide">${rotulo}</span>
         <i class="fas ${icone} text-slate-300"></i>
       </div>
-      <span class="text-3xl font-extrabold text-slate-900">${numero}</span>
+      <div class="flex items-baseline justify-between gap-2">
+        <span class="text-3xl font-extrabold text-slate-900">${numero}</span>
+        ${subtexto ? `<span class="text-[10.5px] font-medium text-slate-400 text-right">${subtexto}</span>` : ""}
+      </div>
     </div>`;
 
-  // Ordem padronizada: Aguardando análise -> Ajuste solicitado -> Reenviados pela loja -> Aprovados
+  // KPIs unificados: Pedidos Avulsos + Sugestões
   $("cards-resumo").innerHTML =
-    card(aguardandoAnalise.length, "aguardando análise", "border-t-indigo-500", "fa-inbox") +
-    card(ajusteSolicitado.length, "ajuste solicitado", "border-t-amber-400", "fa-exclamation-circle") +
-    card(reenviados.length, "reenviados pela loja", "border-t-blue-500", "fa-reply") +
-    card(aprovados.length, "aprovados", "border-t-green-500", "fa-check-circle");
+    card(
+      aguardandoAnalise.length,
+      "aguardando análise",
+      "border-t-indigo-500",
+      "fa-inbox",
+      `${aguardandoAnalise.length} avulso(s)`
+    ) +
+    card(
+      ajusteSolicitado.length + sugestoesPendentes.length,
+      "ajuste / resposta",
+      "border-t-amber-400",
+      "fa-exclamation-circle",
+      `${ajusteSolicitado.length} avulso · ${sugestoesPendentes.length} sugest.`
+    ) +
+    card(
+      reenviados.length + sugestoesRespondidas.length,
+      "respondidos / reenviados",
+      "border-t-blue-500",
+      "fa-reply",
+      `${reenviados.length} avulso · ${sugestoesRespondidas.length} sugest.`
+    ) +
+    card(
+      aprovados.length + sugestoesGravadas.length,
+      "aprovados / gravados",
+      "border-t-green-500",
+      "fa-check-circle",
+      `${aprovados.length} avulso · ${sugestoesGravadas.length} sugest.`
+    );
 
   renderizarFilaAtencao([...ajusteSolicitado, ...reenviados, ...aguardandoAnalise], sugestoesPendentes);
-  renderizarAtividade(vendas, sugestoes);
 }
 
 function renderizarFilaAtencao(listaVendas, sugestoesPendentes = []) {
@@ -765,130 +795,6 @@ function renderizarFilaAtencao(listaVendas, sugestoesPendentes = []) {
   }).join("");
 
   container.innerHTML = `<div class="divide-y divide-slate-100">${htmlSugestoes}${htmlVendas}</div>`;
-}
-
-function renderizarAtividade(vendas, sugestoes = []) {
-  const eventos = [];
-
-  // Eventos de Sugestões
-  sugestoes.forEach(t => {
-    eventos.push({
-      data: t.data_envio,
-      autor: t.enviado_por || "Admin",
-      acao: "enviou sugestão para",
-      alvo: nomeLoja(t.filial),
-      badge: "Sugestão",
-      corBadge: "text-sky-700 bg-sky-50",
-      onclick: `abrirModalDetalheSugestao('${t.id}')`
-    });
-    if (t.resposta_data) {
-      const ehMudanca = t.resposta_tipo === "mudanca" || Boolean(t.resposta_arquivo_nome);
-      eventos.push({
-        data: t.resposta_data,
-        autor: t.respondido_por || nomeLoja(t.filial),
-        acao: ehMudanca ? "sugeriu mudança na sugestão de" : "aceitou a sugestão de",
-        alvo: nomeLoja(t.filial),
-        badge: ehMudanca ? "Mudança enviada" : "Aceita",
-        corBadge: ehMudanca ? "text-amber-700 bg-amber-50" : "text-blue-700 bg-blue-50",
-        onclick: `abrirModalDetalheSugestao('${t.id}')`
-      });
-    }
-    if (t.data_pedido) {
-      eventos.push({
-        data: t.data_pedido,
-        autor: t.pedido_por || "Equipe Transferência",
-        acao: "gravou pedido da sugestão de",
-        alvo: nomeLoja(t.filial),
-        badge: "Gravado",
-        corBadge: "text-green-700 bg-green-50",
-        onclick: `abrirModalDetalheSugestao('${t.id}')`
-      });
-    }
-  });
-
-  // Eventos de Pedidos Avulsos
-  vendas.forEach(v => {
-    const rota = `${nomeLoja(v.filial_saida)} → ${nomeLoja(v.filial_destino)}`;
-    eventos.push({
-      data: v.data_envio,
-      autor: v.usuario_nome || nomeLoja(v.loja_id),
-      acao: "abriu pedido avulso",
-      alvo: rota,
-      badge: "Novo pedido",
-      corBadge: "text-indigo-700 bg-indigo-50",
-      onclick: `abrirModalDetalheVenda('${v.id}')`
-    });
-
-    const hist = Array.isArray(v.historico_respostas) ? v.historico_respostas : [];
-    if (hist.length > 0) {
-      hist.forEach(h => {
-        const mapaResp = {
-          aprovado:          { acao: "aprovou o pedido",    badge: "Aprovado",          cor: "text-green-700 bg-green-50" },
-          negado:            { acao: "solicitou ajuste em", badge: "Ajuste solicitado", cor: "text-amber-700 bg-amber-50" },
-          negado_permanente: { acao: "recusou o pedido",    badge: "Recusado",          cor: "text-red-700 bg-red-50" }
-        };
-        const info = mapaResp[h.tipo] || mapaResp.negado;
-        eventos.push({
-          data: h.data,
-          autor: h.por || "Equipe Transferência",
-          acao: info.acao,
-          alvo: rota,
-          badge: info.badge,
-          corBadge: info.cor,
-          onclick: `abrirModalDetalheVenda('${v.id}')`
-        });
-      });
-    } else if (v.data_resposta && v.status !== "pendente") {
-      const isAprov = v.status === "aprovado";
-      const isRecus = v.status === "negado_permanente";
-      eventos.push({
-        data: v.data_resposta,
-        autor: v.respondido_por || "Equipe Transferência",
-        acao: isAprov ? "aprovou o pedido" : isRecus ? "recusou o pedido" : "solicitou ajuste em",
-        alvo: rota,
-        badge: isAprov ? "Aprovado" : isRecus ? "Recusado" : "Ajuste solicitado",
-        corBadge: isAprov ? "text-green-700 bg-green-50" : isRecus ? "text-red-700 bg-red-50" : "text-amber-700 bg-amber-50",
-        onclick: `abrirModalDetalheVenda('${v.id}')`
-      });
-    }
-
-    const ajustes = Array.isArray(v.ajustes) ? v.ajustes : [];
-    ajustes.forEach(a => {
-      eventos.push({
-        data: a.data,
-        autor: a.por || v.usuario_nome || nomeLoja(v.loja_id),
-        acao: "reenviou ajuste em",
-        alvo: rota,
-        badge: "Reenviado",
-        corBadge: "text-blue-700 bg-blue-50",
-        onclick: `abrirModalDetalheVenda('${v.id}')`
-      });
-    });
-  });
-
-  const recentes = eventos
-    .filter(e => e.data)
-    .sort((a, b) => new Date(b.data) - new Date(a.data))
-    .slice(0, 8);
-
-  if (recentes.length === 0) {
-    $("atividade-recente").innerHTML =
-      '<p class="py-8 text-center text-slate-400 italic text-sm">Nenhuma atividade registrada ainda.</p>';
-    return;
-  }
-
-  $("atividade-recente").innerHTML = `<div class="divide-y divide-slate-100">` + recentes.map(ev => `
-    <div onclick="${ev.onclick}" class="flex justify-between items-center gap-3 py-3 hover:bg-slate-50 px-2 -mx-2 rounded-md cursor-pointer transition-colors">
-      <div class="min-w-0 text-xs text-slate-600 truncate">
-        <strong class="text-slate-900 font-bold">${escapeHtml(ev.autor)}</strong>
-        <span class="text-slate-500"> ${ev.acao} </span>
-        <strong class="text-slate-800 font-semibold">${escapeHtml(ev.alvo)}</strong>
-        <span class="text-slate-400 ml-1.5">· ${dataHoraBr(ev.data)}</span>
-      </div>
-      <span class="text-[10px] font-bold px-2 py-0.5 rounded-full whitespace-nowrap flex-shrink-0 ${ev.corBadge}">
-        ${ev.badge}
-      </span>
-    </div>`).join("") + `</div>`;
 }
 
 /* =========================================================
@@ -997,7 +903,7 @@ function atualizarAvisoDiaModal(filialId) {
 
   if (!diaInfo) {
     box.innerHTML = `
-      <div class="bg-blue-50 border border-blue-200 rounded-md px-3.5 py-2.5 text-xs text-blue-900 flex items-center gap-2">
+      <div class="bg-blue-5 border border-blue-200 rounded-md px-3.5 py-2.5 text-xs text-blue-900 flex items-center gap-2">
         <i class="fas fa-info-circle text-blue-600"></i>
         <span>Seu pedido será enviado agora e respondido pela equipe de transferências no <strong>dia de atendimento da filial</strong>.</span>
       </div>`;
@@ -2165,169 +2071,6 @@ function renderizarVendas() {
   }).join("");
 }
 
-/* =========================================================
-   ABA: CALENDÁRIO DA LOJA
-   ========================================================= */
-let calAno = new Date().getFullYear();
-let calMes = new Date().getMonth();
-
-const NOMES_MESES = ["Janeiro","Fevereiro","Março","Abril","Maio","Junho","Julho","Agosto","Setembro","Outubro","Novembro","Dezembro"];
-
-function mudarMes(delta) {
-  calMes += delta;
-  if (calMes < 0) { calMes = 11; calAno--; }
-  if (calMes > 11) { calMes = 0; calAno++; }
-  renderizarCalendario();
-}
-
-function dataDevidaFilial(f, date) {
-  if (f.dia_semana === null || f.dia_semana === undefined) return false;
-  if (date.getDay() !== f.dia_semana) return false;
-  if (f.ciclo_inicio) {
-    const DIA = 86400000;
-    const inicio = new Date(f.ciclo_inicio + "T00:00:00");
-    const d = new Date(date); d.setHours(0, 0, 0, 0);
-    const diff = Math.round((d.getTime() - inicio.getTime()) / DIA);
-    if (diff < 0) return false;
-    const ciclo = f.periodicidade === "quinzenal" ? 14 : 7;
-    return diff % ciclo === 0;
-  }
-  return true;
-}
-
-function sugestaoDoCiclo(f, due) {
-  const ciclo = f.periodicidade === "quinzenal" ? 14 : 7;
-  const DIA = 86400000;
-  const inicio = new Date(due.getTime() - (ciclo - 1) * DIA);
-  const fim = new Date(due.getTime() + DIA - 1);
-  return Object.values(sugestoesCache)
-    .filter(t => {
-      if (t.filial !== f.id) return false;
-      const d = new Date(t.data_envio).getTime();
-      return d >= inicio.getTime() && d <= fim.getTime();
-    })
-    .sort((a, b) => new Date(b.data_envio) - new Date(a.data_envio))[0] || null;
-}
-
-function abrirModalDia(ano, mes, dia) {
-  const inicio = new Date(ano, mes, dia, 0, 0, 0, 0);
-  const fim = new Date(ano, mes, dia, 23, 59, 59, 999);
-  const noDia = d => { const x = new Date(d); return x >= inicio && x <= fim; };
-
-  const sugs = Object.values(sugestoesCache)
-    .filter(t => noDia(t.data_envio))
-    .sort((a, b) => new Date(a.data_envio) - new Date(b.data_envio));
-  const vends = Object.values(vendasCache)
-    .filter(v => noDia(v.data_envio))
-    .sort((a, b) => new Date(a.data_envio) - new Date(b.data_envio));
-
-  const box = $("modal-detalhe-box");
-  box.classList.remove("max-w-4xl");
-  box.classList.add("max-w-2xl");
-
-  $("modal-detalhe-conteudo").innerHTML = `
-    <div class="flex items-start justify-between gap-4 border-b border-slate-200 pb-3.5 mb-4">
-      <div>
-        <h2 class="text-lg font-bold text-slate-800">${inicio.toLocaleDateString("pt-BR")}</h2>
-        <p class="text-xs text-slate-500 mt-0.5">${sugs.length} sugestão(ões) · ${vends.length} pedido(s) avulso(s)</p>
-      </div>
-      <button type="button" onclick="fecharModalDetalhe()"
-              class="z-20 w-8 h-8 flex items-center justify-center rounded-md text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors text-xl font-medium leading-none flex-shrink-0 outline-none">
-        &times;
-      </button>
-    </div>
-
-    ${sugs.length ? `
-      <p class="text-[10px] font-extrabold uppercase tracking-wide text-slate-400 mb-1.5 flex items-center gap-1.5">
-        <span class="w-2 h-2 rounded-full bg-green-500"></span> Sugestões
-      </p>
-      <div class="flex flex-col gap-2 mb-4">
-        ${sugs.map(t => `
-          <div onclick="fecharModalDetalhe(); abrirModalDetalheSugestao('${t.id}')" class="border border-slate-200 rounded-md p-3 flex justify-between items-center gap-2 flex-wrap hover:bg-slate-50 cursor-pointer transition-colors">
-            <div class="flex items-baseline gap-2 flex-wrap min-w-0">
-              <span class="text-sm font-bold text-slate-800">${nomeLoja(t.filial)}</span>
-              <span class="text-[11px] text-slate-400">${new Date(t.data_envio).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}</span>
-            </div>
-            <div class="flex items-center gap-2 flex-shrink-0">
-              ${badgeSugestao(t)}
-              <i class="fas fa-chevron-right text-slate-300 text-xs"></i>
-            </div>
-          </div>`).join("")}
-      </div>` : ""}
-
-    ${vends.length ? `
-      <p class="text-[10px] font-extrabold uppercase tracking-wide text-slate-400 mb-1.5 flex items-center gap-1.5">
-        <span class="w-2 h-2 rounded-full bg-indigo-400"></span> Pedidos Avulsos
-      </p>
-      <div class="flex flex-col gap-2">
-        ${vends.map(v => `
-          <div onclick="fecharModalDetalhe(); abrirModalDetalheVenda('${v.id}')" class="border border-slate-200 rounded-md p-3 flex justify-between items-center gap-2 flex-wrap hover:bg-slate-50 cursor-pointer transition-colors">
-            <div class="flex items-baseline gap-2 flex-wrap min-w-0">
-              <span class="text-sm font-bold text-slate-800">${nomeLoja(v.filial_saida)} → ${nomeLoja(v.filial_destino)}</span>
-              <span class="text-[11px] text-slate-400">${new Date(v.data_envio).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}</span>
-            </div>
-            <div class="flex items-center gap-2 flex-shrink-0">
-              ${badgeVenda(v)}
-              <i class="fas fa-chevron-right text-slate-300 text-xs"></i>
-            </div>
-          </div>`).join("")}
-      </div>` : ""}
-
-    ${!sugs.length && !vends.length ? '<p class="text-xs text-slate-400 italic py-4 text-center">Nada enviado neste dia.</p>' : ""}`;
-  $("modal-detalhe").classList.remove("hidden");
-}
-
-function renderizarCalendario() {
-  if (!$("cal-grade")) return;
-  const minhasFiliais = filiaisDoUsuario();
-  const hoje = new Date(); hoje.setHours(0, 0, 0, 0);
-  $("cal-titulo").innerText = `${NOMES_MESES[calMes]} de ${calAno}`;
-
-  const primeiro = new Date(calAno, calMes, 1);
-  const offset = (primeiro.getDay() + 6) % 7;
-  const diasNoMes = new Date(calAno, calMes + 1, 0).getDate();
-
-  let html = `<div class="grid grid-cols-7 gap-1 text-center text-[10px] font-extrabold text-slate-400 uppercase mb-1">` +
-    ["Seg", "Ter", "Qua", "Qui", "Sex", "Sáb", "Dom"].map(d => `<span>${d}</span>`).join("") +
-    `</div><div class="grid grid-cols-7 gap-1">`;
-
-  for (let i = 0; i < offset; i++) html += "<div></div>";
-
-  for (let dia = 1; dia <= diasNoMes; dia++) {
-    const date = new Date(calAno, calMes, dia);
-    const ehHoje = date.getTime() === hoje.getTime();
-    const chips = minhasFiliais
-      .filter(f => dataDevidaFilial(f, date))
-      .map(f => {
-        const s = sugestaoDoCiclo(f, date);
-        let cor, prefixo;
-        if (s)                { cor = "bg-green-100 text-green-700 border-green-200"; prefixo = "✓ "; }
-        else if (date < hoje) { cor = "bg-red-100 text-red-600 border-red-200";       prefixo = "✗ "; }
-        else                  { cor = "bg-blue-50 text-blue-700 border-blue-200";     prefixo = ""; }
-        return `<span title="${escapeHtml(f.nome)} — dia de atendimento" class="block text-[9px] font-bold px-1 py-0.5 rounded border ${cor}">${prefixo}${escapeHtml(f.id)}</span>`;
-      })
-      .join("");
-
-    const mesmoDia = (d1, d2) => d1.getFullYear() === d2.getFullYear() && d1.getMonth() === d2.getMonth() && d1.getDate() === d2.getDate();
-    const nSugs = Object.values(sugestoesCache).filter(t => mesmoDia(new Date(t.data_envio), date)).length;
-    const nVends = Object.values(vendasCache).filter(v => mesmoDia(new Date(v.data_envio), date)).length;
-    const htmlEventos = (nSugs || nVends) ? `
-      <div class="flex items-center gap-1.5 mt-0.5 text-[9px] font-bold">
-        ${nSugs ? `<span class="text-green-600" title="${nSugs} sugestão(ões)"><i class="fas fa-exchange-alt mr-0.5"></i>${nSugs}</span>` : ""}
-        ${nVends ? `<span class="text-indigo-500" title="${nVends} pedido(s) avulso(s)"><i class="fas fa-box-open mr-0.5"></i>${nVends}</span>` : ""}
-      </div>` : "";
-
-    html += `
-      <div onclick="abrirModalDia(${calAno}, ${calMes}, ${dia})" title="Ver registros deste dia" class="min-h-[60px] border ${ehHoje ? "border-blue-400 bg-blue-50/40" : "border-slate-200"} rounded-md p-1 cursor-pointer hover:border-blue-300 hover:bg-slate-50 transition-colors">
-        <span class="text-[10px] font-bold ${ehHoje ? "text-blue-700" : "text-slate-500"}">${dia}</span>
-        <div class="flex flex-col gap-0.5 mt-0.5">${chips}</div>
-        ${htmlEventos}
-      </div>`;
-  }
-  html += "</div>";
-  $("cal-grade").innerHTML = html;
-}
-
 /* ---------- Expõe funções usadas nos onclick inline ---------- */
 Object.assign(window, {
   alternarAbaAuth, toggleDropdown, toggleSidebarDesktop, toggleMobileMenu,
@@ -2339,6 +2082,6 @@ Object.assign(window, {
   baixarEvidenciaVenda, baixarEvidenciaAjuste,
   abrirModalDetalheSugestao, baixarSugestaoAdmin, baixarSugestaoResposta,
   selecionarAbaRespostaSugestao, confirmarAceiteSugestao, confirmarMudancaSugestao,
-  filtrarBuscaSugestoes, abrirModalDia,
-  copiarTexto, filtrarBuscaVendas, mudarMes
+  filtrarBuscaSugestoes,
+  copiarTexto, filtrarBuscaVendas
 });

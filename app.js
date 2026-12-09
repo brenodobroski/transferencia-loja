@@ -755,18 +755,17 @@ function renderizarFilaAtencao(listaVendas, sugestoesPendentes = []) {
   }
 
   const htmlSugestoes = sugestoesPendentes.slice(0, 4).map(t => {
-    const baixada = jaBaixouSugestao(t);
+    const pedidos = Array.isArray(t.pedidos) ? t.pedidos : [];
     return `
       <div onclick="abrirModalDetalheSugestao('${t.id}')" class="px-5 py-3.5 bg-sky-50/40 hover:bg-sky-50/80 transition-colors cursor-pointer flex items-center justify-between gap-4">
         <div class="min-w-0 flex-1">
           <div class="flex items-center gap-2 flex-wrap">
-            <span class="text-[10px] font-bold uppercase tracking-wide text-sky-700 bg-sky-100 px-2 py-0.5 rounded">Sugestão</span>
+            ${badgeTipoSugestao()}
             <span class="font-bold text-sm text-slate-900">${nomeLoja(t.filial)}</span>
-            ${t.arquivo_nome ? `<span class="text-[11px] text-slate-500 bg-white border border-slate-200 px-2 py-0.5 rounded font-medium"><i class="fas fa-file-excel text-emerald-600 mr-1"></i>${escapeHtml(t.arquivo_nome)}</span>` : ""}
+            ${renderizarPillsNumerosPedido(pedidos)}
           </div>
-          <p class="text-xs text-slate-500 mt-0.5 truncate">
-            Enviada por ${escapeHtml(t.enviado_por || "Admin")} · ${dataHoraBr(t.data_envio)}
-            <span class="text-slate-700 font-medium"> · ${baixada ? "Planilha baixada — pronta para responder" : "Baixe a planilha para responder"}</span>
+          <p class="text-xs text-slate-500 mt-1 truncate">
+            ${escapeHtml(t.enviado_por || "Admin")} · ${dataHoraBr(t.data_envio)}
           </p>
         </div>
         <div class="flex items-center gap-3 flex-shrink-0">
@@ -778,20 +777,17 @@ function renderizarFilaAtencao(listaVendas, sugestoesPendentes = []) {
 
   const htmlVendas = listaVendas.slice(0, 8).map(v => {
     const precisaAjuste = v.status === "negado";
-    const itensResumo = resumirItensInline(v.itens);
-
     return `
       <div onclick="abrirModalDetalheVenda('${v.id}')" class="px-5 py-3.5 ${precisaAjuste ? "bg-amber-50/40 hover:bg-amber-50/80" : "hover:bg-slate-50"} transition-colors cursor-pointer flex items-center justify-between gap-4">
         <div class="min-w-0 flex-1">
           <div class="flex items-center gap-2 flex-wrap">
-            ${v.numero_pedido ? `<span class="text-[11px] font-mono font-bold text-slate-600 bg-slate-100 border border-slate-200 px-2 py-0.5 rounded">#${escapeHtml(v.numero_pedido)}</span>` : ""}
+            ${renderizarPillNumeroAvulso(v.numero_pedido)}
+            ${badgeTipoAvulso()}
             <span class="font-bold text-sm text-slate-900">${nomeLoja(v.filial_saida)} <span class="text-slate-400 font-normal">→</span> ${nomeLoja(v.filial_destino)}</span>
             ${usuarioAtual.role === "supervisor" ? `<span class="text-[10px] font-semibold text-slate-500 bg-slate-100 px-2 py-0.5 rounded-full">${nomeLoja(v.loja_id)}</span>` : ""}
           </div>
-          <p class="text-xs text-slate-500 mt-0.5 truncate">
+          <p class="text-xs text-slate-500 mt-1 truncate">
             ${escapeHtml(v.usuario_nome || nomeLoja(v.loja_id))} · ${dataHoraBr(v.data_envio)}
-            ${itensResumo ? `<span class="text-slate-700 font-medium"> · ${itensResumo}</span>` : ""}
-            ${precisaAjuste && v.motivo_negacao ? `<span class="text-amber-800 font-medium"> · Ajuste: ${escapeHtml(v.motivo_negacao)}</span>` : ""}
           </p>
         </div>
         <div class="flex items-center gap-3 flex-shrink-0">
@@ -867,6 +863,32 @@ document.addEventListener("change", e => {
   }
 });
 
+function badgeTipoAvulso() {
+  return `<span class="text-[10px] font-bold uppercase tracking-wide text-violet-700 bg-violet-100 px-2 py-0.5 rounded whitespace-nowrap">Avulso</span>`;
+}
+
+function badgeTipoSugestao() {
+  return `<span class="text-[10px] font-bold uppercase tracking-wide text-sky-700 bg-sky-100 px-2 py-0.5 rounded whitespace-nowrap">Sugestão</span>`;
+}
+
+function renderizarPillNumeroAvulso(numeroPedido) {
+  if (!numeroPedido) return "";
+  return `
+    <button type="button" onclick="event.stopPropagation(); copiarTexto('${escapeHtml(numeroPedido)}')" title="Copiar nº do pedido"
+            class="inline-flex items-center gap-1 text-[11px] font-mono font-bold text-slate-700 bg-slate-100 hover:bg-blue-50 hover:text-blue-700 border border-slate-200 px-2 py-0.5 rounded transition-colors">
+      #${escapeHtml(numeroPedido)} <i class="fas fa-copy text-[9px] opacity-60"></i>
+    </button>`;
+}
+
+function renderizarPillsNumerosPedido(pedidos) {
+  if (!Array.isArray(pedidos) || pedidos.length === 0) return "";
+  return pedidos.map(p => `
+    <button type="button" onclick="event.stopPropagation(); copiarTexto('${escapeHtml(p.numero)}')" title="Copiar nº do pedido"
+            class="inline-flex items-center gap-1 text-[11px] font-mono font-semibold text-green-800 bg-green-50 hover:bg-green-100 border border-green-200 px-2 py-0.5 rounded transition-colors">
+      #${escapeHtml(p.numero)} <i class="fas fa-copy text-[9px] opacity-60"></i>
+    </button>`).join("");
+}
+
 function badgeVenda(v) {
   if (v.status === "aprovado")
     return `<span class="inline-flex items-center gap-1.5 text-[11px] font-semibold text-green-700 bg-green-50 px-2.5 py-1 rounded-full whitespace-nowrap"><span class="w-1.5 h-1.5 rounded-full bg-green-600"></span>Aprovado</span>`;
@@ -893,13 +915,6 @@ function badgeSugestao(t) {
     return `<span class="inline-flex items-center gap-1.5 text-[11px] font-semibold text-amber-700 bg-amber-50 px-2.5 py-1 rounded-full whitespace-nowrap"><span class="w-1.5 h-1.5 rounded-full bg-amber-500"></span>Baixada · Responder</span>`;
   }
   return `<span class="inline-flex items-center gap-1.5 text-[11px] font-semibold text-sky-700 bg-sky-50 px-2.5 py-1 rounded-full whitespace-nowrap"><span class="w-1.5 h-1.5 rounded-full bg-sky-600"></span>Nova sugestão</span>`;
-}
-
-function resumirItensInline(itens) {
-  if (!Array.isArray(itens) || itens.length === 0) return "";
-  const primeiro = itens[0];
-  const base = `SKU ${escapeHtml(primeiro.sku)} (${escapeHtml(primeiro.qtd)} un.)${primeiro.pv ? ` · PV ${escapeHtml(primeiro.pv)}` : ""}`;
-  return itens.length > 1 ? `${base} +${itens.length - 1}` : base;
 }
 
 /* =========================================================
@@ -1291,6 +1306,7 @@ function abrirModalDetalheVenda(id) {
                     class="inline-flex items-center gap-1.5 text-xs font-mono font-extrabold text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 px-2.5 py-0.5 rounded transition-colors">
               #${escapeHtml(v.numero_pedido)} <i class="fas fa-copy text-[10px] opacity-75"></i>
             </button>` : ""}
+          ${badgeTipoAvulso()}
           <h2 class="text-base sm:text-lg font-extrabold text-slate-900 tracking-tight">
             ${nomeLoja(v.filial_saida)} <span class="text-slate-400 mx-1">→</span> ${nomeLoja(v.filial_destino)}
           </h2>
@@ -1578,6 +1594,7 @@ function abrirModalDetalheSugestao(id) {
     <div class="flex items-start justify-between gap-4 border-b border-slate-200 pb-4 mb-5">
       <div class="min-w-0">
         <div class="flex items-center gap-2.5 flex-wrap">
+          ${badgeTipoSugestao()}
           <h2 class="text-base sm:text-lg font-extrabold text-slate-900 tracking-tight">
             Sugestão de transferência · ${nomeLoja(t.filial)}
           </h2>
@@ -1908,6 +1925,7 @@ function renderizarSugestoes() {
   }
 
   if (buscaSugestao) {
+    const termoSemCerquilha = buscaSugestao.replace(/^#/, "");
     lista = lista.filter(t => {
       const textoPedidos = Array.isArray(t.pedidos)
         ? t.pedidos.map(p => `${p.numero || ""} ${p.obs || ""}`).join(" ")
@@ -1923,7 +1941,7 @@ function renderizarSugestoes() {
         t.obs_geral,
         textoPedidos
       ].join(" ").toLowerCase();
-      return alvo.includes(buscaSugestao);
+      return alvo.includes(buscaSugestao) || (termoSemCerquilha && alvo.includes(termoSemCerquilha));
     });
   }
 
@@ -1942,39 +1960,20 @@ function renderizarSugestoes() {
   container.innerHTML = lista.map(t => {
     const pendenteResposta = t.status === "sugerido";
     const pedidos = Array.isArray(t.pedidos) ? t.pedidos : [];
-    const ehMudanca = t.resposta_tipo === "mudanca" || Boolean(t.resposta_arquivo_nome);
-
-    let detalheSecundario = "";
-    if (t.status === "pedido" && pedidos.length) {
-      detalheSecundario = `
-        <span class="inline-flex items-center gap-1.5 flex-wrap">
-          ${pedidos.map(p => `
-            <button type="button" onclick="event.stopPropagation(); copiarTexto('${escapeHtml(p.numero)}')" title="Copiar nº do pedido"
-                    class="inline-flex items-center gap-1 text-[11px] font-mono font-semibold text-slate-700 bg-slate-100 hover:bg-green-50 hover:text-green-700 px-2 py-0.5 rounded transition-colors">
-              #${escapeHtml(p.numero)} <i class="fas fa-copy text-[9px] opacity-60"></i>
-            </button>`).join("")}
-        </span>`;
-    } else if (t.status === "respondido") {
-      detalheSecundario = ehMudanca
-        ? `<span class="text-blue-700 font-medium truncate">· Planilha ajustada enviada</span>`
-        : `<span class="text-blue-700 font-medium truncate">· Sugestão aceita pela loja</span>`;
-    } else if (t.obs_sugestao) {
-      detalheSecundario = `<span class="text-slate-500 truncate">· ${escapeHtml(t.obs_sugestao)}</span>`;
-    }
 
     return `
       <div onclick="abrirModalDetalheSugestao('${t.id}')"
            class="px-5 py-3.5 ${pendenteResposta ? "bg-sky-50/40 hover:bg-sky-50/80" : "hover:bg-slate-50/90"} transition-colors cursor-pointer flex items-center justify-between gap-4">
         <div class="min-w-0 flex-1">
           <div class="flex items-center gap-2 flex-wrap">
+            ${badgeTipoSugestao()}
             <span class="font-bold text-sm text-slate-900">${nomeLoja(t.filial)}</span>
-            ${t.arquivo_nome ? `<span class="text-[11px] text-slate-500 bg-slate-100 px-2 py-0.5 rounded font-medium"><i class="fas fa-file-excel text-emerald-600 mr-1"></i>${escapeHtml(t.arquivo_nome)}</span>` : ""}
+            ${t.status === "pedido" ? renderizarPillsNumerosPedido(pedidos) : ""}
           </div>
 
-          <div class="flex items-center gap-2 flex-wrap text-xs text-slate-500 mt-1">
-            <span>Enviada por ${escapeHtml(t.enviado_por || "Admin")} · ${dataHoraBr(t.data_envio)}</span>
-            ${detalheSecundario}
-          </div>
+          <p class="text-xs text-slate-500 mt-1 truncate">
+            ${escapeHtml(t.enviado_por || "Admin")} · ${dataHoraBr(t.data_envio)}
+          </p>
         </div>
 
         <div class="flex items-center gap-3 flex-shrink-0">
@@ -2047,42 +2046,23 @@ function renderizarVendas() {
   container.innerHTML = lista.map(v => {
     const ch = statusChaveVenda(v);
     const precisaAjuste = ch === "negado";
-    const itensResumo = resumirItensInline(v.itens);
     const pedidos = Array.isArray(v.pedidos) ? v.pedidos : [];
-
-    let detalheSecundario = "";
-    if (ch === "aprovado" && pedidos.length) {
-      detalheSecundario = `
-        <span class="inline-flex items-center gap-1.5 flex-wrap">
-          ${pedidos.map(p => `
-            <button type="button" onclick="event.stopPropagation(); copiarTexto('${escapeHtml(p.numero)}')" title="Copiar nº do pedido"
-                    class="inline-flex items-center gap-1 text-[11px] font-mono font-semibold text-slate-700 bg-slate-100 hover:bg-green-50 hover:text-green-700 px-2 py-0.5 rounded transition-colors">
-              #${escapeHtml(p.numero)} <i class="fas fa-copy text-[9px] opacity-60"></i>
-            </button>`).join("")}
-        </span>`;
-    } else if ((ch === "negado" || ch === "negado_permanente") && v.motivo_negacao) {
-      detalheSecundario = `<span class="${ch === "negado" ? "text-amber-800 font-medium" : "text-slate-500"} truncate">· ${ch === "negado" ? "Ajuste" : "Motivo"}: ${escapeHtml(v.motivo_negacao)}</span>`;
-    }
 
     return `
       <div onclick="abrirModalDetalheVenda('${v.id}')"
            class="px-5 py-3.5 ${precisaAjuste ? "bg-amber-50/40 hover:bg-amber-50/80" : "hover:bg-slate-50/90"} transition-colors cursor-pointer flex items-center justify-between gap-4">
         <div class="min-w-0 flex-1">
           <div class="flex items-center gap-2 flex-wrap">
-            ${v.numero_pedido ? `
-              <button type="button" onclick="event.stopPropagation(); copiarTexto('${escapeHtml(v.numero_pedido)}')" title="Copiar nº do pedido"
-                      class="inline-flex items-center gap-1 text-[11px] font-mono font-bold text-slate-700 bg-slate-100 hover:bg-blue-50 hover:text-blue-700 border border-slate-200 px-2 py-0.5 rounded transition-colors">
-                #${escapeHtml(v.numero_pedido)} <i class="fas fa-copy text-[9px] opacity-60"></i>
-              </button>` : ""}
+            ${renderizarPillNumeroAvulso(v.numero_pedido)}
+            ${badgeTipoAvulso()}
             <span class="font-bold text-sm text-slate-900">${nomeLoja(v.filial_saida)} <span class="text-slate-400 font-normal">→</span> ${nomeLoja(v.filial_destino)}</span>
             ${usuarioAtual.role === "supervisor" ? `<span class="text-[10px] font-semibold text-slate-500 bg-slate-100 px-2 py-0.5 rounded-full">${nomeLoja(v.loja_id)}</span>` : ""}
+            ${ch === "aprovado" ? renderizarPillsNumerosPedido(pedidos) : ""}
           </div>
 
-          <div class="flex items-center gap-2 flex-wrap text-xs text-slate-500 mt-1">
-            <span>${escapeHtml(v.usuario_nome || nomeLoja(v.loja_id))} · ${dataHoraBr(v.data_envio)}</span>
-            ${itensResumo ? `<span class="text-slate-700 font-medium">· ${itensResumo}</span>` : ""}
-            ${detalheSecundario}
-          </div>
+          <p class="text-xs text-slate-500 mt-1 truncate">
+            ${escapeHtml(v.usuario_nome || nomeLoja(v.loja_id))} · ${dataHoraBr(v.data_envio)}
+          </p>
         </div>
 
         <div class="flex items-center gap-3 flex-shrink-0">

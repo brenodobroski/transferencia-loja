@@ -51,6 +51,14 @@ function mostrarToast(msg) {
   toast._timer = setTimeout(() => toast.classList.add("hidden"), 3200);
 }
 
+function gerarNumeroPedido() {
+  let numero;
+  do {
+    numero = String(Math.floor(10000000 + Math.random() * 90000000));
+  } while (Object.values(vendasCache).some(v => v.numero_pedido === numero));
+  return numero;
+}
+
 function nomeLoja(id) {
   const f = filiais.find(x => x.id === id);
   return f ? `${f.id} - ${f.nome}` : id;
@@ -776,6 +784,7 @@ function renderizarFilaAtencao(listaVendas, sugestoesPendentes = []) {
       <div onclick="abrirModalDetalheVenda('${v.id}')" class="px-5 py-3.5 ${precisaAjuste ? "bg-amber-50/40 hover:bg-amber-50/80" : "hover:bg-slate-50"} transition-colors cursor-pointer flex items-center justify-between gap-4">
         <div class="min-w-0 flex-1">
           <div class="flex items-center gap-2 flex-wrap">
+            ${v.numero_pedido ? `<span class="text-[11px] font-mono font-bold text-slate-600 bg-slate-100 border border-slate-200 px-2 py-0.5 rounded">#${escapeHtml(v.numero_pedido)}</span>` : ""}
             <span class="font-bold text-sm text-slate-900">${nomeLoja(v.filial_saida)} <span class="text-slate-400 font-normal">→</span> ${nomeLoja(v.filial_destino)}</span>
             ${usuarioAtual.role === "supervisor" ? `<span class="text-[10px] font-semibold text-slate-500 bg-slate-100 px-2 py-0.5 rounded-full">${nomeLoja(v.loja_id)}</span>` : ""}
           </div>
@@ -903,7 +912,7 @@ function atualizarAvisoDiaModal(filialId) {
 
   if (!diaInfo) {
     box.innerHTML = `
-      <div class="bg-blue-5 border border-blue-200 rounded-md px-3.5 py-2.5 text-xs text-blue-900 flex items-center gap-2">
+      <div class="bg-blue-50 border border-blue-200 rounded-md px-3.5 py-2.5 text-xs text-blue-900 flex items-center gap-2">
         <i class="fas fa-info-circle text-blue-600"></i>
         <span>Seu pedido será enviado agora e respondido pela equipe de transferências no <strong>dia de atendimento da filial</strong>.</span>
       </div>`;
@@ -1066,7 +1075,10 @@ $("form-venda").addEventListener("submit", async e => {
       evidencias.push({ nome: sel.nome, conteudo });
     }
 
+    const numeroPedido = gerarNumeroPedido();
+
     const { error } = await supabase.from("vendas_casadas").insert([{
+      numero_pedido: numeroPedido,
       loja_id: lojaId,
       usuario_id: usuarioAtual.id,
       usuario_nome: usuarioAtual.nome,
@@ -1085,7 +1097,7 @@ $("form-venda").addEventListener("submit", async e => {
     await carregarVendasLoja();
     renderizarInicio();
     renderizarVendas();
-    mostrarToast("Pedido avulso enviado com sucesso!");
+    mostrarToast(`Pedido avulso #${numeroPedido} enviado com sucesso!`);
   } catch (err) {
     msg.innerText = err.message;
     msg.classList.remove("hidden");
@@ -1274,6 +1286,11 @@ function abrirModalDetalheVenda(id) {
     <div class="flex items-start justify-between gap-4 border-b border-slate-200 pb-4 mb-5">
       <div class="min-w-0">
         <div class="flex items-center gap-2.5 flex-wrap">
+          ${v.numero_pedido ? `
+            <button type="button" onclick="copiarTexto('${escapeHtml(v.numero_pedido)}')" title="Copiar nº do pedido"
+                    class="inline-flex items-center gap-1.5 text-xs font-mono font-extrabold text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 px-2.5 py-0.5 rounded transition-colors">
+              #${escapeHtml(v.numero_pedido)} <i class="fas fa-copy text-[10px] opacity-75"></i>
+            </button>` : ""}
           <h2 class="text-base sm:text-lg font-extrabold text-slate-900 tracking-tight">
             ${nomeLoja(v.filial_saida)} <span class="text-slate-400 mx-1">→</span> ${nomeLoja(v.filial_destino)}
           </h2>
@@ -1596,7 +1613,7 @@ function abrirModalDetalheSugestao(id) {
             <div class="flex items-center justify-between gap-2">
               <span class="text-[10px] font-extrabold uppercase tracking-wider ${baixada ? "text-emerald-700" : "text-amber-700"}">
                 <i class="fas ${baixada ? "fa-check-circle" : "fa-download"} mr-1"></i>
-                1. Planilha da sugestão
+1. Planilha da sugestão
               </span>
               ${baixada
                 ? `<span class="text-[10px] font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded">Baixada</span>`
@@ -1618,7 +1635,7 @@ function abrirModalDetalheSugestao(id) {
           <!-- Passo 2: Resposta da loja -->
           <div class="${baixada ? "" : "opacity-50 pointer-events-none select-none"} space-y-3">
             <p class="text-[10px] font-extrabold uppercase tracking-wider text-slate-500">
-              2. Resposta da loja
+2. Resposta da loja
             </p>
 
             <!-- Abas segmentadas: Aceitar sugestão | Sugerir mudança -->
@@ -1993,6 +2010,7 @@ function renderizarVendas() {
   }
 
   if (buscaVenda) {
+    const termoSemCerquilha = buscaVenda.replace(/^#/, "");
     lista = lista.filter(v => {
       const textoItens = Array.isArray(v.itens)
         ? v.itens.map(it => `${it.sku || ""} ${it.pv || ""}`).join(" ")
@@ -2001,6 +2019,7 @@ function renderizarVendas() {
         ? v.pedidos.map(p => `${p.numero || ""} ${p.obs || ""}`).join(" ")
         : "";
       const alvo = [
+        v.numero_pedido,
         v.usuario_nome,
         nomeLoja(v.loja_id),
         nomeLoja(v.filial_saida),
@@ -2009,7 +2028,7 @@ function renderizarVendas() {
         textoItens,
         textoPedidos
       ].join(" ").toLowerCase();
-      return alvo.includes(buscaVenda);
+      return alvo.includes(buscaVenda) || (termoSemCerquilha && alvo.includes(termoSemCerquilha));
     });
   }
 
@@ -2050,6 +2069,11 @@ function renderizarVendas() {
            class="px-5 py-3.5 ${precisaAjuste ? "bg-amber-50/40 hover:bg-amber-50/80" : "hover:bg-slate-50/90"} transition-colors cursor-pointer flex items-center justify-between gap-4">
         <div class="min-w-0 flex-1">
           <div class="flex items-center gap-2 flex-wrap">
+            ${v.numero_pedido ? `
+              <button type="button" onclick="event.stopPropagation(); copiarTexto('${escapeHtml(v.numero_pedido)}')" title="Copiar nº do pedido"
+                      class="inline-flex items-center gap-1 text-[11px] font-mono font-bold text-slate-700 bg-slate-100 hover:bg-blue-50 hover:text-blue-700 border border-slate-200 px-2 py-0.5 rounded transition-colors">
+                #${escapeHtml(v.numero_pedido)} <i class="fas fa-copy text-[9px] opacity-60"></i>
+              </button>` : ""}
             <span class="font-bold text-sm text-slate-900">${nomeLoja(v.filial_saida)} <span class="text-slate-400 font-normal">→</span> ${nomeLoja(v.filial_destino)}</span>
             ${usuarioAtual.role === "supervisor" ? `<span class="text-[10px] font-semibold text-slate-500 bg-slate-100 px-2 py-0.5 rounded-full">${nomeLoja(v.loja_id)}</span>` : ""}
           </div>
